@@ -5,6 +5,8 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+
+	"github.com/ramblingenzyme/ebookfs/internal/book"
 )
 
 // Index.Exists cannot see a skipped book, so the store check is what refuses
@@ -82,7 +84,7 @@ func TestIngestRefusesFailedSync(t *testing.T) {
 // fails the sidecar write after the epub is in place.
 func TestFailedIngestCleansUp(t *testing.T) {
 	lib := openTestLibrary(t)
-	loc := lib.store.Layout([]Author{{Name: "Alice"}}, "Doomed", 1)
+	loc := lib.store.Layout([]Author{{Name: "Alice"}}, "Doomed", 1, book.FormatEPUB)
 	dir := lib.store.AbsPath(loc.Dir())
 
 	if err := os.MkdirAll(filepath.Join(dir, "meta.toml"), 0o755); err != nil {
@@ -108,5 +110,30 @@ func TestFailedIngestCleansUp(t *testing.T) {
 
 	if got, err := lib.Search(Query{}); err != nil || len(got) != 0 {
 		t.Errorf("Search = %v (err %v), want no books", got, err)
+	}
+}
+
+// Regression: the staged upload was renamed to carry its extension, and
+// Ingest's cleanup removed the old name, so every failed upload stayed in
+// inbox temp until restart.
+func TestFailedIngestRemovesTheUpload(t *testing.T) {
+	lib := openTestLibrary(t)
+	data := buildTestEpub(t, "Twice", "Alice")
+
+	if _, err := tryIngest(t, lib, data); err != nil {
+		t.Fatalf("first Ingest: %v", err)
+	}
+
+	if _, err := tryIngest(t, lib, data); !errors.Is(err, ErrDuplicate) {
+		t.Fatalf("second Ingest err = %v, want ErrDuplicate", err)
+	}
+
+	entries, err := os.ReadDir(lib.inboxTemp)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	for _, e := range entries {
+		t.Errorf("left in inbox temp: %s", e.Name())
 	}
 }
