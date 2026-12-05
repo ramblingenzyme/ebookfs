@@ -112,3 +112,28 @@ func TestFailedIngestCleansUp(t *testing.T) {
 		t.Errorf("Search = %v (err %v), want no books", got, err)
 	}
 }
+
+// Regression: the staged upload was renamed to carry its extension, and
+// Ingest's cleanup removed the old name, so every failed upload stayed in
+// inbox temp until restart.
+func TestFailedIngestRemovesTheUpload(t *testing.T) {
+	lib := openTestLibrary(t)
+	data := buildTestEpub(t, "Twice", "Alice")
+
+	if _, err := tryIngest(t, lib, data); err != nil {
+		t.Fatalf("first Ingest: %v", err)
+	}
+
+	if _, err := tryIngest(t, lib, data); !errors.Is(err, ErrDuplicate) {
+		t.Fatalf("second Ingest err = %v, want ErrDuplicate", err)
+	}
+
+	entries, err := os.ReadDir(lib.inboxTemp)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	for _, e := range entries {
+		t.Errorf("left in inbox temp: %s", e.Name())
+	}
+}

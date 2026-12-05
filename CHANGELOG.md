@@ -9,19 +9,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
-- **`Book.Format()` and `library.Format`.** Each book reports its file format, comparable against `library.FormatEPUB`. `Format.MediaType()` returns the format's IANA media type, `application/epub+zip` for EPUB. The index records each book's format, so the first startup after upgrading reindexes.
+- **`Book.Format()` and `library.Format`.** Each book reports its file format, such as `library.FormatEPUB`, and `Format.MediaType()` gives its media type. The first startup after upgrading reindexes.
 
 ### Fixed
 
-- **A zip that is not an epub reports `ErrNotEpub`.** Opening a `.cbz` or other plain zip with `pkg/epub` failed with `ErrContainer`, which pointed at a broken epub.
+- `pkg/epub` reports a plain zip, such as a `.cbz`, as `ErrNotEpub` instead of `ErrContainer`.
 
 ### Changed
 
-- **`EpubReader` is now `Reader`, and book paths and sizes drop the "Epub" prefix.** `Library.Content` and the `openFile` argument of `OnIngested`, `OnEdited` and `OnDeleting` return a `library.Reader`, which has no `OPF()` method. `Book.EpubPath()` and `Book.EpubSize()` are now `Path()` and `Size()`. `library.ErrClosed` and `ErrNoCover` are no longer the `pkg/epub` values, so a reader's errors match only the `library` names.
+- **`EpubReader` is now `Reader`.** `Library.Content` and the hooks' `openFile` return it, and it has no `OPF()` method. `Book.EpubPath()` and `Book.EpubSize()` are now `Path()` and `Size()`. Match a reader's errors against `library.ErrClosed` and `library.ErrNoCover`, not the `pkg/epub` values.
 
 ### Removed
 
-- **`library.ErrNotEpub`, `ErrContainer`, `ErrNoRootfile` and `ErrRootfileMissing`.** Ingest now reports a file no format recognizes as `ErrUnknownFormat`, and an epub with a broken container or package document as `ErrInvalidBook`. The error message still names the specific fault.
+- **`library.ErrNotEpub`, `ErrContainer`, `ErrNoRootfile` and `ErrRootfileMissing`.** Ingest reports `ErrUnknownFormat` for an unrecognized file and `ErrInvalidBook` for a broken epub.
 
 ## [1.0.0-beta5] - 2026-12-05
 

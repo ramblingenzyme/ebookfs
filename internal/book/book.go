@@ -30,11 +30,17 @@ var mediaTypes = map[Format]string{
 	FormatEPUB: "application/epub+zip",
 }
 
-// MediaType returns the format's IANA media type, or "" for an unrecognized
-// format.
-func (f Format) MediaType() string { return mediaTypes[f] }
+// MediaType returns the format's IANA media type, or application/octet-stream
+// for an unrecognized format.
+func (f Format) MediaType() string {
+	if t, ok := mediaTypes[f]; ok {
+		return t
+	}
 
-// FormatFromExtension maps a lowercase file extension (".epub") to a Format.
+	return "application/octet-stream"
+}
+
+// FormatFromExtension maps a file extension (".epub") to a Format, ignoring case.
 func FormatFromExtension(ext string) (Format, bool) {
 	for _, f := range Formats {
 		if f.Extension() == strings.ToLower(ext) {

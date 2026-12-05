@@ -64,9 +64,9 @@ type Format interface {
 	// Returns ErrUnsupported if the format does not support in-place edits.
 	Rewrite(path string, current *book.Book, e book.Edits) (*book.Bib, error)
 
-	// OpenReader opens the file at path for content access. coverPath is
+	// Open opens the file at path for content access. coverPath is
 	// Bib.CoverPath, or "" if the book has no cover.
-	OpenReader(path, coverPath string) (Reader, error)
+	Open(path, coverPath string) (Reader, error)
 
 	// TempPattern returns an os.CreateTemp pattern naming the temporary file
 	// a crash during Rewrite leaves beside the original. Formats that do not

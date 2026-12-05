@@ -29,11 +29,7 @@ func (h *ingestHandle) WriteAt(p []byte, off int64) (int, error) { return h.file
 
 func (h *ingestHandle) Ingest() (*Book, error) {
 	path := h.file.Name()
-	defer func() {
-		if err := os.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) {
-			slog.Warn("ingest: remove temp file failed", "path", path, "error", err)
-		}
-	}()
+	defer removeTemp(path)
 	// Synced here as well as in ingestPath, since the fd that wrote is the one
 	// certain to see a writeback error.
 	if err := h.file.Sync(); err != nil {
@@ -46,6 +42,12 @@ func (h *ingestHandle) Ingest() (*Book, error) {
 	}
 
 	return h.ingestFn(path)
+}
+
+func removeTemp(path string) {
+	if err := os.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) {
+		slog.Warn("ingest: remove temp file failed", "path", path, "error", err)
+	}
 }
 
 func (l *Library) CreateIngest() (IngestHandle, error) {
@@ -70,6 +72,8 @@ func (l *Library) ingestPath(srcPath string) (*Book, error) {
 	if err != nil {
 		return nil, err
 	}
+	// The caller removes the name it staged, which nameByFormat has replaced.
+	defer removeTemp(srcPath)
 
 	processedPath, err := l.hooks.preParse(srcPath, hookTempDir)
 	if err != nil {

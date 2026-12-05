@@ -167,8 +167,7 @@ func cleanInboxTemp(dir string) error {
 	}
 
 	for _, e := range entries {
-		// Releases before the upload-* prefix staged bare files named
-		// after the detected format's extension.
+		// Releases before the upload-* prefix staged uploads as *.epub.
 		upload := e.Type().IsRegular() &&
 			(strings.HasPrefix(e.Name(), "upload-") || isKnownExtension(e.Name()))
 		scratch := e.IsDir() && strings.HasPrefix(e.Name(), "hooks-")
@@ -231,6 +230,6 @@ func checkFilesystem(root string, allowSMB bool) error {
 }
 
 func isKnownExtension(name string) bool {
-	_, ok := book.FormatFromExtension(strings.ToLower(filepath.Ext(name)))
+	_, ok := book.FormatFromExtension(filepath.Ext(name))
 	return ok
 }
