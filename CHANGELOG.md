@@ -11,6 +11,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - **`Book.Format()` and `library.Format`.** Each book reports its file format, such as `library.FormatEPUB`, and `Format.MediaType()` gives its media type. The first startup after upgrading reindexes.
 
+- **`opf` command.** `cmd/opf` prints an epub's raw package document (the OPF) to stdout, for piping into `xmllint` or reading directly. It takes one epub path and touches no library or config, building only on `pkg/epub`. A dev/operator tool, not shipped in the Docker image.
+
 ### Fixed
 
 - `pkg/epub` reports a plain zip, such as a `.cbz`, as `ErrNotEpub` instead of `ErrContainer`.
@@ -88,6 +90,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **The `reader/` view and kepub conversion.** Use the OPDS catalog instead. Remove the `[reader]` config section, and delete the kepub cache directory. See ADR-001.
 
 - **`ctl reindex`.** Use `--reindex` at startup.
+
+- **The `opf` file in each book's 9P directory.** The raw package document, served live from the epub, is gone from the namespace; run the `opf` command on the epub instead. The OPF's stored uncompressed size is dropped with it. The index schema version is bumped, so the first startup after upgrading reindexes.
 
 ## [1.0.0-beta4] - 2026-08-29
 
