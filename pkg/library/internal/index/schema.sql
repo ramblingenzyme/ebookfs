@@ -2,13 +2,14 @@ CREATE TABLE books
 (
     id            INTEGER PRIMARY KEY,
     title         TEXT    NOT NULL,
-    sort_title    TEXT,
-    pubdate       TEXT,
+    -- '' is stored as NULL, so each has exactly one spelling of "none".
+    sort_title    TEXT CHECK (sort_title <> ''),
+    pubdate       TEXT CHECK (pubdate <> ''),
     description   TEXT    NOT NULL DEFAULT '',
     language      TEXT    NOT NULL DEFAULT '',
     publisher     TEXT    NOT NULL DEFAULT '',
     rights        TEXT    NOT NULL DEFAULT '',
-    file_path     TEXT    NOT NULL,
+    file_path     TEXT    NOT NULL UNIQUE,
     format        TEXT    NOT NULL DEFAULT 'epub',
     cover_path    TEXT    NOT NULL DEFAULT '',
     status        TEXT    NOT NULL DEFAULT 'unread',
@@ -39,7 +40,8 @@ CREATE TABLE books
     file_size     INTEGER NOT NULL DEFAULT 0,
     file_mtime    INTEGER NOT NULL DEFAULT 0,
     meta_mtime    INTEGER NOT NULL DEFAULT 0,
-    meta_size     INTEGER NOT NULL DEFAULT 0
+    meta_size     INTEGER NOT NULL DEFAULT 0,
+    CHECK ((series_id IS NULL) = (series_index IS NULL))
 );
 
 CREATE TABLE authors
@@ -54,7 +56,8 @@ CREATE TABLE book_authors
     book_id   INTEGER NOT NULL REFERENCES books (id) ON DELETE CASCADE,
     author_id INTEGER NOT NULL REFERENCES authors (id),
     position  INTEGER NOT NULL,
-    PRIMARY KEY (book_id, author_id)
+    PRIMARY KEY (book_id, author_id),
+    UNIQUE (book_id, position)
 );
 
 CREATE TABLE series
@@ -111,7 +114,8 @@ CREATE TABLE book_contributors
     book_id        INTEGER NOT NULL REFERENCES books (id) ON DELETE CASCADE,
     contributor_id INTEGER NOT NULL REFERENCES contributors (id),
     position       INTEGER NOT NULL,
-    PRIMARY KEY (book_id, contributor_id)
+    PRIMARY KEY (book_id, contributor_id),
+    UNIQUE (book_id, position)
 );
 
 CREATE TABLE book_id_seq
