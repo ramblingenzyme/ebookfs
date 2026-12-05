@@ -5,7 +5,7 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
+## [1.0.0-beta5] - 2026-12-05
 
 ### Added
 
@@ -53,7 +53,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - `library` and `epub` moved under `pkg/`, and the 9P packages under `fs/` are now internal.
 
-- **Breaking `pkg/library` API changes.** `Open` takes functional options, with `WithForceReindex()` replacing the `bool` argument. `Library` is a struct. The `model` package's public types moved into `library`. `Book` is immutable and exposes getters instead of fields, so re-fetch a book to see an edit.
+- **Breaking `pkg/library` API changes.** `Open` takes functional options, with `WithForceReindex()` replacing the `bool` argument. `Library` is a struct. `library.Config` no longer carries TOML tags, so map your own config onto it. The `model` package's public types moved into `library`. `Book` is immutable and exposes getters instead of fields, so re-fetch a book to see an edit.
 
 - `library.inbox_temp` and the index default to paths under `library.root`.
 
