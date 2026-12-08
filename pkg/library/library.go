@@ -130,7 +130,7 @@ func (l *Library) Content(id int64) (Reader, error) {
 		return nil, err
 	}
 
-	return f.OpenReader(l.store.AbsPath(b.Path), b.CoverPath)
+	return f.Open(l.store.AbsPath(b.Path), b.CoverPath)
 }
 
 // Edit applies e and returns the updated book. A title or author change moves
@@ -221,7 +221,6 @@ func (l *Library) Delete(id int64) error {
 		return err
 	}
 
-	// Fire OnDeleting hook before deletion, while the book and epub still exist
 	l.hooks.onDeleting(l, book.NewImmutableBook(b), b.File)
 
 	op, err := l.index.MarkPending()

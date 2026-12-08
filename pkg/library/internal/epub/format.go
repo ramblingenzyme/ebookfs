@@ -44,7 +44,7 @@ func (epubFormat) Rewrite(path string, current *book.Book, e book.Edits) (*book.
 	return &bib, nil
 }
 
-func (epubFormat) OpenReader(path, coverPath string) (formats.Reader, error) {
+func (epubFormat) Open(path, coverPath string) (formats.Reader, error) {
 	r, err := OpenReader(path, coverPath)
 	if err != nil {
 		return nil, err
