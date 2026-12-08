@@ -9,6 +9,7 @@
 - `docs/` — `DECISIONS.md`, `adding-a-field.md`, `deployment.md`, `kosync.md`, `namespace.md`, `security.md`
 - `adrs/` — architecture decision records
 - `config.toml` — runtime config; `configs/config.example.toml` is the template
+- `tasks.rec` — task database managed by `rt`; never edit directly
 - `scripts/`, `testdata/`, `build/` (Dockerfile) — support material
 
 ## Comments
@@ -144,6 +145,8 @@ the code don't belong here.
 
 ## Working
 
+Run `rt prime` before starting work.
+
   - **Before compressing:** check whether a premature abstraction should be
     undone first. A method that reads one field of its receiver usually wants
     to be a free function taking that value.
@@ -166,6 +169,6 @@ the code don't belong here.
   - **Before adding a book field or query filter:** follow
     docs/adding-a-field.md. Several of the places a field must be added fail
     silently when missed.
-  - **Planning docs:** keep TODO.md and docs/DECISIONS.md at the design level.
+  - **Planning:** keep task titles and descriptions at the design level.
     No file:line references and no internal Go symbols. Public names (9P paths,
     config fields, a proposed interface) are fine.

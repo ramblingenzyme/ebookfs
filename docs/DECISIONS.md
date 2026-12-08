@@ -34,7 +34,7 @@ Keeps the client/server contract small and language-agnostic: anything that can
 mount a 9P filesystem can use the library. There's no HTTP or gRPC API for
 adding, editing, or deleting books yet. *(The OPDS catalog added since serves reads
 only, by nature of the protocol, so 9P remains the only write path. An HTTP API
-frontend is planned (see TODO.md) that will end that exclusivity.)*
+frontend is planned (see tasks.rec) that will end that exclusivity.)*
 
 ## 5. Go, single static binary
 
@@ -219,7 +219,7 @@ computes the NCX sync flag instead of tracking it.
 
 The alternative was to leave it internal and merely swap the type names, which
 would have fixed the imports without answering the module-extraction question
-about what should be importable (see TODO.md).
+about what should be importable (see tasks.rec).
 
 Two costs were taken deliberately. A `v1.0.0` tag binds a second package, and
 re-asserting a value the file already carries no longer repairs the document, so
