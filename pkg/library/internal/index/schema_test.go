@@ -5,7 +5,7 @@ import "testing"
 // The index's writers cannot produce these rows, so each is written as raw SQL:
 // the point is that the schema itself refuses them.
 func TestSchemaRejectsBrokenInvariants(t *testing.T) {
-	const book = `INSERT INTO books (id, title, epub_path, date_added, date_modified, sort_title, pubdate, series_id, series_index)
+	const book = `INSERT INTO books (id, title, file_path, date_added, date_modified, sort_title, pubdate, series_id, series_index)
 		VALUES (?, 'T', ?, '', '', ?, ?, ?, ?)`
 
 	cases := []struct {
@@ -28,7 +28,7 @@ func TestSchemaRejectsBrokenInvariants(t *testing.T) {
 
 			for _, stmt := range []string{
 				`INSERT INTO series (id, name) VALUES (1, 'S')`,
-				`INSERT INTO books (id, title, epub_path, date_added, date_modified) VALUES (1, 'T', 'a.epub', '', '')`,
+				`INSERT INTO books (id, title, file_path, date_added, date_modified) VALUES (1, 'T', 'a.epub', '', '')`,
 				`INSERT INTO authors (id, name, sort_name) VALUES (1, 'A', 'A'), (2, 'B', 'B')`,
 				`INSERT INTO book_authors (book_id, author_id, position) VALUES (1, 1, 0)`,
 				`INSERT INTO contributors (id, name) VALUES (1, 'C'), (2, 'D')`,

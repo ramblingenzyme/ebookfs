@@ -5,6 +5,24 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Added
+
+- **`Book.Format()` and `library.Format`.** Each book reports its file format, such as `library.FormatEPUB`, and `Format.MediaType()` gives its media type. The first startup after upgrading reindexes.
+
+### Fixed
+
+- `pkg/epub` reports a plain zip, such as a `.cbz`, as `ErrNotEpub` instead of `ErrContainer`.
+
+### Changed
+
+- **`EpubReader` is now `Reader`.** `Library.Content` and the hooks' `openFile` return it, and it has no `OPF()` method. `Book.EpubPath()` and `Book.EpubSize()` are now `Path()` and `Size()`. Match a reader's errors against `library.ErrClosed` and `library.ErrNoCover`, not the `pkg/epub` values.
+
+### Removed
+
+- **`library.ErrNotEpub`, `ErrContainer`, `ErrNoRootfile` and `ErrRootfileMissing`.** Ingest reports `ErrUnknownFormat` for an unrecognized file and `ErrInvalidBook` for a broken epub.
+
 ## [1.0.0-beta5] - 2026-12-05
 
 ### Added
