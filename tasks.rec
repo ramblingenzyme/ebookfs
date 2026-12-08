@@ -1,0 +1,234 @@
+# Task database for rt. The descriptor below is the schema: edit it freely.# Status: declared order is workflow order, the first value is the default# for new tasks, and %rt_closed names the first closed status.# Priority: most urgent first; next, ls and board sort by it within a# status, unset last.# %rt_level: one line per hierarchy level, top first. A parent's type must be# on a higher level than its child's; types not listed nest anywhere.
+
+%rec: Task
+%key: Id
+%type: Id regexp /^[a-hjkmnp-z2-9]{4}$/
+%mandatory: Title Status Created
+%unique: Title Status Type Priority Parent Created Closed Description
+%type: Title line
+%type: Status enum ToDo InProgress Done WontDo
+%rt_closed: Done
+%type: Type enum Epic Story Task Bug Subtask
+%type: Priority enum P0 P1 P2 P3 P4
+%rt_level: Epic
+%rt_level: Story Task Bug
+%rt_level: Subtask
+%type: Label regexp /^[a-z0-9-]+$/
+%type: Parent,BlockedBy,Related rec Task
+%type: Created,Closed date
+%auto: Created
+
+Created: Tue, 08 Dec 2026 00:08:43 +1100
+Id: 7mfy
+Title: Ingest pipeline hooks
+Status: Done
+Description: Convert or rewrite a file before it is parsed, and amend the bibliographic record before it is committed. A hook gets a per-ingest temp directory that is cleaned up either way.
+Label: library
+Closed: Tue, 08 Dec 2026 00:20:57 +1100
+
+Created: Tue, 08 Dec 2026 00:08:43 +1100
+Id: 93tr
+Title: Book event subscribers
+Status: Done
+Description: Notify subscribers after a book is ingested, edited or deleted. Events fire synchronously under the operation lock, so a subscriber must not block or call back in. The 9P registry becomes the first subscriber instead of holding a library reference.
+Label: library
+Closed: Tue, 08 Dec 2026 00:20:57 +1100
+
+Created: Tue, 08 Dec 2026 00:08:43 +1100
+Id: bqck
+Title: Book sidecar files
+Status: Done
+Description: Read and write auxiliary files inside a book directory, carried along by renames and removed on delete.
+Label: library
+Closed: Tue, 08 Dec 2026 00:20:57 +1100
+
+Created: Tue, 08 Dec 2026 00:08:43 +1100
+Id: exqu
+Title: Custom metadata namespaces
+Status: ToDo
+Description: Somewhere for per-book data the built-in sidecar fields do not cover: purchase date, read count, notes, shelf location. Each handler declares a namespace and serializes into its own sidecar file. The built-in fields stay fixed.
+Label: library
+Priority: P2
+
+Created: Tue, 08 Dec 2026 00:08:43 +1100
+Id: bgk4
+Title: Extended query methods
+Status: ToDo
+Description: Pagination, sort direction, and a count that skips hydration. The author, series and tag listings landed with the OPDS catalog; the rest still serve query-driven frontends only, and the 9P frontend needs none of them.
+Label: library
+Priority: P2
+
+Created: Tue, 08 Dec 2026 00:08:46 +1100
+Id: 6rug
+Title: Format-agnostic cover replacement
+Status: ToDo
+Description: A new cover image must currently match the existing entry format, so a PNG over a JPEG cover is rejected. Update the manifest entry filename and media type when the format changes. Still zip surgery, still no transcoding.
+Label: behaviour
+Priority: P2
+
+Created: Tue, 08 Dec 2026 00:08:46 +1100
+Id: 3p9d
+Title: Persist the ctl command log
+Status: ToDo
+Description: It is an in-memory ring buffer today, lost on restart. Append each entry to a plain file outside the namespace and reload it at startup. Nothing derives from it, so drift detection is unaffected. No cap: the rate is one admin typing.
+Label: behaviour
+Priority: P2
+
+Created: Tue, 08 Dec 2026 00:08:46 +1100
+Id: ncaa
+Title: Per-book edit history log
+Status: ToDo
+Description: A sidecar recording edits as they happen, written and read straight through and never parsed back into the index. The store looks up meta.toml and the epub by name rather than enumerating a book directory, so an extra file beside them is invisible to it. Worth building on the sidecar interface rather than twice.
+Label: behaviour
+Priority: P2
+
+Created: Tue, 08 Dec 2026 00:08:49 +1100
+Id: nyxd
+Title: Module extraction
+Status: ToDo
+Description: The library must become its own module for third-party frontends to depend on it. Likely a nested module with a replace directive during development. Open questions: separate repository or nested go.mod in a workspace, how does its release cadence relate to the binary.
+Label: packaging
+Priority: P3
+
+Created: Tue, 08 Dec 2026 00:08:49 +1100
+Id: rz66
+Title: Where the epub package lands
+Status: ToDo
+Description: The library imports it, so a library module would depend on the parent. Either epub takes a module of its own, which suits a package with no ebookfs dependencies, or it moves under the library at the split. The test corpus serves both suites from the main module and has to go somewhere too.
+Label: packaging
+Priority: P3
+BlockedBy: nyxd
+
+Created: Tue, 08 Dec 2026 00:08:49 +1100
+Id: jtss
+Title: HTTP API
+Status: ToDo
+Description: A JSON API for web UIs and CLI tools: paginated list endpoints with search and filter, standard CRUD, and endpoints for sidecar files. It sits outside the library and uses only its public surface. It does not replace the 9P server.
+Label: frontend
+Priority: P2
+
+Created: Tue, 08 Dec 2026 00:09:16 +1100
+Id: yaxa
+Title: Plugin loader
+Status: WontDo
+Label: library
+Description: Registration is compile-time linking.
+Closed: Tue, 08 Dec 2026 00:09:20 +1100
+
+Created: Tue, 08 Dec 2026 00:09:17 +1100
+Id: est2
+Title: Config reload at runtime
+Status: WontDo
+Label: library
+Description: Hooks are set when the library opens.
+Closed: Tue, 08 Dec 2026 00:09:20 +1100
+
+Created: Tue, 08 Dec 2026 00:09:17 +1100
+Id: mmcz
+Title: Multi-process or distributed operation
+Status: WontDo
+Label: library
+Description: Subscribers are in-process.
+Closed: Tue, 08 Dec 2026 00:09:20 +1100
+
+Created: Tue, 08 Dec 2026 00:09:17 +1100
+Id: d9j2
+Title: Public store type
+Status: WontDo
+Label: library
+Description: Capabilities go through the library.
+Closed: Tue, 08 Dec 2026 00:09:20 +1100
+
+Created: Tue, 08 Dec 2026 00:22:26 +1100
+Id: vwk9
+Title: Library multi-format support
+Status: ToDo
+Description: The library model is epub-shaped throughout: the Book type, the ingestion path, and the metadata sidecar all assume an epub package document underneath. Refactor to a format-neutral interface so PDF and CBZ books can be ingested, stored, edited and served alongside epub. The format-specific parsing stays in its own package; the library calls it through an interface.
+Label: library
+Priority: P1
+BlockedBy: frsp
+BlockedBy: g748
+BlockedBy: h8kp
+Parent: 6q3b
+
+Created: Tue, 08 Dec 2026 00:22:26 +1100
+Id: h8kp
+Title: Remove OPF virtual file, add ctl command
+Status: ToDo
+Description: OPF is exposed as a virtual file in the 9P namespace. Drop it. Replace with a ctl command that dumps or patches the package document on demand, keeping the raw XML available to tooling without it occupying the namespace.
+Label: library
+Priority: P1
+BlockedBy: agkb
+Parent: 6q3b
+
+Created: Tue, 08 Dec 2026 00:22:26 +1100
+Id: frsp
+Title: Unify in-memory and index query filtering
+Status: ToDo
+Description: Book filtering is split: some predicates run in SQL against the index, others post-filter hydrated results in Go. Collapse into a single query path so a caller does not need to know which fields are indexed and which are in-memory, and so pagination and counting work against the full set.
+Label: library
+Priority: P1
+BlockedBy: agkb
+Parent: 6q3b
+
+Created: Tue, 08 Dec 2026 00:22:27 +1100
+Id: g748
+Title: Index multi-format refactoring
+Status: ToDo
+Description: The index schema and the reconcile pass are built around epub metadata: spine count, manifest entries, NCX presence. Refactor the index to store a format discriminator and a format-neutral metadata set, with per-format columns or a side table for format-specific fields.
+Label: library
+Priority: P1
+BlockedBy: agkb
+Parent: 6q3b
+
+Created: Tue, 08 Dec 2026 00:22:27 +1100
+Id: agkb
+Title: Separate library configuration from serving
+Status: ToDo
+Description: Split library.Open into a two-phase lifecycle: a Builder returned by Open for registering hooks and reading initial state, and a Library returned by Start that freezes the hook set and allows mutations. This closes the startup race described in ADR-002, where a hook can register after a frontend has started serving. Changes the public pkg/library API: Open return type, Hook.Setup signature, and fs.New / kosync.New constructors.
+Label: library
+Priority: P1
+Parent: 6q3b
+
+Created: Tue, 08 Dec 2026 00:31:20 +1100
+Id: 6q3b
+Title: Multi-format support
+Status: ToDo
+Type: Epic
+Priority: P1
+Description: Support PDF and CBZ books alongside epub. Requires refactoring the library model, index, and query path to be format-neutral, removing epub-specific artifacts from the namespace, and splitting the library lifecycle per ADR-002.
+Label: library
+
+Created: Tue, 08 Dec 2026 00:34:56 +1100
+Id: uuvc
+Title: PDF format parser
+Status: ToDo
+Type: Task
+Priority: P1
+Parent: 6q3b
+Description: A pkg/pdf package: extract title, author, page count, cover image and reading position from a PDF. Read-only parsing, no generation. Implements the format interface the library expects after the multi-format refactor.
+Label: library
+BlockedBy: vwk9
+
+Created: Tue, 08 Dec 2026 00:34:56 +1100
+Id: kd2s
+Title: CBZ format parser
+Status: ToDo
+Type: Task
+Priority: P1
+Parent: 6q3b
+Description: A pkg/cbz package: enumerate pages from the zip archive, extract metadata from ComicInfo.xml when present, expose the cover as the first image. Read-only parsing, no generation. Implements the format interface the library expects after the multi-format refactor.
+Label: library
+BlockedBy: vwk9
+
+Created: Tue, 08 Dec 2026 00:34:56 +1100
+Id: svbu
+Title: Integrate PDF and CBZ into the library
+Status: ToDo
+Type: Task
+Priority: P1
+Parent: 6q3b
+Description: Wire PDF and CBZ parsers into the library ingestion path, register them with the index reconcile, and expose them through the 9P and OPDS frontends. Validates the format interface against two real implementations.
+Label: library
+BlockedBy: uuvc
+BlockedBy: kd2s

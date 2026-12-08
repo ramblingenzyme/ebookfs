@@ -64,7 +64,7 @@ sudo umount /mnt/ebookfs
 ### Planned
 - Encapsulated backend, so `github.com/ramblingenzyme/ebookfs/pkg/library` can be used to build other frontends, e.g. an HTTP API
 
-See [TODO.md](./TODO.md) for what's outstanding, and [docs/namespace.md](./docs/namespace.md) for the served tree.
+See `rt ls` for what's outstanding, and [docs/namespace.md](./docs/namespace.md) for the served tree.
 
 ## Install
 
