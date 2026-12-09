@@ -104,4 +104,4 @@ base_url = "https://ebooks.example.com"
 
 ## Backups
 
-The library is plain files and the SQLite index is a derived cache, rebuilt from the filesystem whenever startup finds the two disagree (DECISIONS.md #22). Any file-based backup tool pointed at `library.root` captures everything; `.index.db`, `.inbox-tmp/` and `.trash/` can be excluded. Keep `.last-id`: it records the highest book id ever issued, so a rebuilt index never hands a deleted book's id to a new one.
+The library is plain files and the SQLite index is a derived cache, rebuilt from the filesystem whenever startup finds the two disagree (adrs/0022-reindex-only-on-drift.md). Any file-based backup tool pointed at `library.root` captures everything; `.index.db`, `.inbox-tmp/` and `.trash/` can be excluded. Keep `.last-id`: it records the highest book id ever issued, so a rebuilt index never hands a deleted book's id to a new one.

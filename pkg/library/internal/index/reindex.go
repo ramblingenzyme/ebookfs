@@ -36,7 +36,7 @@ type BookPath struct {
 }
 
 // ensureSchema discards the index, which is safe because it is derived from
-// the filesystem (docs/DECISIONS.md #2) and the caller rebuilds it.
+// the filesystem (adrs/0002-filesystem-as-source-of-truth.md) and the caller rebuilds it.
 func (idx *Index) ensureSchema() error {
 	v, err := idx.getSchemaVersion()
 	if err != nil {

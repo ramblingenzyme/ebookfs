@@ -1,5 +1,5 @@
 // Package frontend runs the network frontends. One that stops serving takes
-// the others down with it (docs/DECISIONS.md #26).
+// the others down with it (adrs/0026-frontend-failure-kills-process.md).
 package frontend
 
 import (

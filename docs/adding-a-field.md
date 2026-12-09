@@ -74,7 +74,7 @@ The same two reflection tests in `pkg/pdf` fail when the row is missing.
     Step 11 applies to all three, since only a rebuild fills the field in for
     books already indexed. Steps 12 to 14 are for the last two.
 11. **Bump `schemaVersion`** (`index.go`). The next start drops the index and
-    rebuilds it from disk (DECISIONS.md #2), so no migration is written.
+    rebuilds it from disk (adrs/0002-filesystem-as-source-of-truth.md), so no migration is written.
 12. **Queries** (`queries.sql`), then regenerate with
     `cd pkg/library/internal/index && sqlc generate`.
 13. **Writes**: `bookParams` for a column, or a `replace<Name>` built on
