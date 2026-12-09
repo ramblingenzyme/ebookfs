@@ -66,7 +66,7 @@ The same two reflection tests in `pkg/pdf` fail when the row is missing.
     `ON DELETE CASCADE` and a `position` column if order matters, and an
     orphan cleanup in `cleanupOrphans`.
 11. **Bump `schemaVersion`** (`index.go`). The next start drops the index and
-    rebuilds it from disk (DECISIONS.md #2), so no migration is written.
+    rebuilds it from disk (adrs/0002-filesystem-as-source-of-truth.md), so no migration is written.
 12. **Queries** (`queries.sql`), then regenerate with
     `cd pkg/library/internal/index && sqlc generate`.
 13. **Writes**: `bookParams` for a column, or a `replace<Name>` in

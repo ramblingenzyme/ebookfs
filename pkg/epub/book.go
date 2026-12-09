@@ -131,7 +131,7 @@ func (b *Book) Pubdate() string { return b.pubdate }
 
 // Identifiers returns the book's identifiers keyed by scheme, such as "isbn" or
 // "uuid". One with no scheme is keyed by its XML id, or else by "unknown",
-// "unknown-2" and so on (docs/DECISIONS.md #24).
+// "unknown-2" and so on (adrs/0024-identifiers-keyed-by-scheme.md).
 //
 // Identifiers are read-only, since they state the book's published identity.
 // Changing the map does not change the file.

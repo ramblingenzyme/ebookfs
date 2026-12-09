@@ -9,7 +9,7 @@ import (
 
 // identifiers keys each dc:identifier by its scheme, such as isbn or doi,
 // falling back to its XML id and then a numbered unknown key
-// (docs/DECISIONS.md #24). Where two resolve to one scheme, as ISBN-10 and
+// (adrs/0024-identifiers-keyed-by-scheme.md). Where two resolve to one scheme, as ISBN-10 and
 // ISBN-13 do, the first in document order wins.
 func (o *Package) identifiers() map[string]string {
 	out := map[string]string{}

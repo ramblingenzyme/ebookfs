@@ -1,6 +1,6 @@
 // Package store owns the library's on-disk layout: where a book directory
 // lives, what it is called, and what sits inside it. The index is derived from
-// what this package reports (docs/DECISIONS.md #2), so the two disagree only
+// what this package reports (adrs/0002-filesystem-as-source-of-truth.md), so the two disagree only
 // when something edits the tree behind it.
 package store
 

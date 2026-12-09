@@ -1862,7 +1862,7 @@ func TestCoverPageImgAttributesAreRefitted(t *testing.T) {
 	}
 }
 
-// docs/DECISIONS.md #23 says why every signed epub is refused.
+// adrs/0023-refuse-signed-epub.md says why every signed epub is refused.
 func TestRefusesToEditASignedEpub(t *testing.T) {
 	const signatures = `<?xml version="1.0"?>
 <signatures xmlns="urn:oasis:names:tc:opendocument:xmlns:container"><Signature/></signatures>`

@@ -93,7 +93,7 @@ func (b *Book) Save() error {
 // stage returns the entries Save must replace. Every refusal happens here,
 // before anything is written.
 func (b *Book) stage() (map[string][]byte, error) {
-	// Refused whatever the edit touches; docs/DECISIONS.md #23 says why.
+	// Refused whatever the edit touches; adrs/0023-refuse-signed-epub.md says why.
 	if b.has(ocf.SignaturesPath) {
 		return nil, fmt.Errorf("refusing to edit: the epub is signed (%s) and an edit would invalidate the signature", ocf.SignaturesPath)
 	}

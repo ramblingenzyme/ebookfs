@@ -57,7 +57,7 @@ The one exception: a regression test may name the defect it guards.
 Templates write empty comments. `// Name does X` and "…rather than X, which
 would Y" are always available, so reach for a form only after the comment has
 passed the test. Open a doc comment on its identifier. Keep field comments to
-one line. Put reasoning that spans packages in docs/DECISIONS.md and point to
+one line. Put reasoning that spans packages in `adrs/` and point to
 it.
 
 Test functions skip the name, since it sits on the next line. Open on the
@@ -151,7 +151,7 @@ Run `rt prime` before starting work.
   - **Before compressing:** check whether a premature abstraction should be
     undone first. A method that reads one field of its receiver usually wants
     to be a free function taking that value.
-  - **Before calling something a bug:** grep docs/DECISIONS.md. Several
+  - **Before calling something a bug:** grep adrs/. Several
     decisions choose strictness over availability and look like defects. If a
     decision covers it, honour it or raise the conflict and ask. Improving the
     diagnostics of a deliberate failure is usually welcome.

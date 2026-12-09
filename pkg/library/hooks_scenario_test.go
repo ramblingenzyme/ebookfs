@@ -228,7 +228,7 @@ func (h amendingHook) PreCommit(bib *library.Bib) error {
 	return nil
 }
 
-// The epub is the source of truth (DECISIONS #13), so an amendment held only
+// The epub is the source of truth (adrs/0012-epub-internal-metadata-is-source-of-truth.md), so an amendment held only
 // in the index was undone by the next rebuild.
 func TestPreCommitAmendmentSurvivesReindex(t *testing.T) {
 	cfg := testConfig(t)
