@@ -1,4 +1,4 @@
-# Task database for rt. The descriptor below is the schema: edit it freely.# Status: declared order is workflow order, the first value is the default# for new tasks, and %rt_closed names the first closed status.# Priority: most urgent first; next, ls and board sort by it within a# status, unset last.# %rt_level: one line per hierarchy level, top first. A parent's type must be# on a higher level than its child's; types not listed nest anywhere.
+# Task database for ptah. The descriptor below is the schema: edit it freely.# Status: declared order is workflow order, the first value is the default# for new tasks, and %rt_closed names the first closed status.# Priority: most urgent first; next, ls and board sort by it within a# status, unset last.# %rt_level: one line per hierarchy level, top first. A parent's type must be# on a higher level than its child's; types not listed nest anywhere.
 
 %rec: Task
 %key: Id
@@ -7,12 +7,12 @@
 %unique: Title Status Type Priority Parent Created Closed Description
 %type: Title line
 %type: Status enum ToDo InProgress Done WontDo
-%rt_closed: Done
+%ptah_closed: Done
 %type: Type enum Epic Story Task Bug Subtask
 %type: Priority enum P0 P1 P2 P3 P4
-%rt_level: Epic
-%rt_level: Story Task Bug
-%rt_level: Subtask
+%ptah_level: Epic
+%ptah_level: Story Task Bug
+%ptah_level: Subtask
 %type: Label regexp /^[a-z0-9-]+$/
 %type: Parent,BlockedBy,Related rec Task
 %type: Created,Closed date
@@ -201,12 +201,12 @@ Label: library
 
 Created: Tue, 08 Dec 2026 00:34:56 +1100
 Id: uuvc
-Title: PDF format parser
+Title: PDF metadata and cover editing
 Status: ToDo
 Type: Task
 Priority: P1
 Parent: 6q3b
-Description: A pkg/pdf package: extract title, author, page count, cover image and reading position from a PDF. Read-only parsing, no generation. Implements the format interface the library expects after the multi-format refactor.
+Description: A pkg/pdf package that reads and edits a PDF's metadata and its cover. Edits are saved as an incremental update, so the original bytes survive. Page count, reading position, page content and generating PDFs from scratch are out of scope.
 Label: library
 BlockedBy: vwk9
 
