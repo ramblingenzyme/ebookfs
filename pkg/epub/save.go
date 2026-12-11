@@ -16,11 +16,11 @@ import (
 	"strings"
 
 	"github.com/ramblingenzyme/ebookfs/internal/atomicfs"
+	"github.com/ramblingenzyme/ebookfs/internal/xml"
 	"github.com/ramblingenzyme/ebookfs/pkg/epub/internal/content"
 	"github.com/ramblingenzyme/ebookfs/pkg/epub/internal/ncx"
 	"github.com/ramblingenzyme/ebookfs/pkg/epub/internal/ocf"
 	"github.com/ramblingenzyme/ebookfs/pkg/epub/internal/opf"
-	"github.com/ramblingenzyme/ebookfs/pkg/epub/internal/xml"
 )
 
 // ErrNoCover is returned by Cover and SetCover when the book has no cover

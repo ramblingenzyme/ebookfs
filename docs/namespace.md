@@ -7,7 +7,7 @@ to the library, never to a file on the server's disk of the same name.
 /
 ├── books/                       ← flat listing by title
 │   └── Title (id)/
-│       ├── Title - Author.epub  ← the epub itself, read-only
+│       ├── Title - Author.epub  ← the book itself, .epub or .pdf, read-only
 │       ├── title                ← read/write
 │       ├── authors              ← newline-separated, read/write
 │       ├── series               ← read/write
@@ -16,12 +16,13 @@ to the library, never to a file on the server's disk of the same name.
 │       ├── publisher            ← read/write
 │       ├── rights               ← read/write
 │       ├── subjects             ← newline-separated, read/write
-│       ├── contributors         ← newline-separated "Name | Role", read/write
+│       ├── contributors         ← newline-separated "Name | Role", read/write;
+│       │                          a PDF holds no roles
 │       ├── description          ← read/write
 │       ├── pubdate              ← read-only
 │       ├── identifiers          ← scheme=value per line, read-only
-│       ├── cover.jpg            ← read/write, absent when the epub declares
-│       │                          no cover, and named for its real extension
+│       ├── cover.jpg            ← read/write, absent when the book has no
+│       │                          cover, and named for its real extension
 │       ├── tags                 ← newline-separated, read/write
 │       ├── status               ← read/write
 │       ├── rating               ← read/write
@@ -48,12 +49,14 @@ to the library, never to a file on the server's disk of the same name.
 └── stats                        ← read-only aggregate library statistics
 ```
 
-The epub keeps its real filename, `Title - Author.epub`, or `Title.epub` when
-the book has no author.
+A book's file is named for its title and authors, `Title - Author.epub` or
+`Title - Author.pdf`. A PDF that states no title, or "Untitled", takes the name
+it was copied into `inbox/` under, and one that states no author is by
+`Unknown`.
 
 Writing to a metadata file edits the book. Sidecar fields (`status`, `tags`,
-`rating`) update `meta.toml`; bibliographic fields rewrite the epub's package
-document. Read `help` on a mounted server for the `ctl` command reference.
+`rating`) update `meta.toml`; bibliographic fields rewrite the metadata
+inside the book's own file. Read `help` on a mounted server for the `ctl` command reference.
 
 See [deployment.md](./deployment.md) for mounting, and [security.md](./security.md)
 before exposing the listener: anyone who can connect has full write access to

@@ -45,7 +45,7 @@ func TestCreateIngestReadOnlyDir(t *testing.T) {
 
 	t.Cleanup(func() { _ = os.Chmod(lib.inboxTemp, 0o755) })
 
-	_, err := lib.CreateIngest()
+	_, err := lib.CreateIngest("book.epub")
 	if err == nil {
 		t.Error("expected error when inbox temp is read-only")
 	}
@@ -56,7 +56,7 @@ func TestCreateIngestReadOnlyDir(t *testing.T) {
 func TestIngestRefusesFailedSync(t *testing.T) {
 	lib := openTestLibrary(t)
 
-	h, err := lib.CreateIngest()
+	h, err := lib.CreateIngest("book.epub")
 	if err != nil {
 		t.Fatalf("CreateIngest: %v", err)
 	}

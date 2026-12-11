@@ -130,6 +130,54 @@ func TestSaveBringsAStaleStoreUpToDate(t *testing.T) {
 	})
 }
 
+func TestSaveKeepsADictionaryValueTheXMPLeavesBlank(t *testing.T) {
+	doc := pdftest.Doc{
+		Info: map[string]string{"Title": "(Title)"},
+		XMP:  pdftest.Packet(`<dc:title><rdf:Alt><rdf:li xml:lang="x-default"/></rdf:Alt></dc:title>`),
+	}
+
+	eachLayout(t, doc, func(t *testing.T, path string) {
+		mustSave(t, path, func(b *pdf.Book) { b.Publisher = "Pub" })
+
+		if got := open(t, path).Title; got != "Title" {
+			t.Errorf("after an unrelated edit, Title = %q", got)
+		}
+	})
+}
+
+// A blank is no value, so a field set to one reads back as unset.
+func TestSaveWritesNoBlankValues(t *testing.T) {
+	path := pdftest.Build(t, richDoc)
+
+	mustSave(t, path, func(b *pdf.Book) {
+		b.Title, b.Authors, b.Series = " ", []string{"", "Ann"}, &pdf.Series{Index: "1"}
+	})
+
+	b := open(t, path)
+	if b.Title != "" || !reflect.DeepEqual(b.Authors, []string{"Ann"}) || b.Series != nil {
+		t.Errorf("Title = %q, Authors = %q, Series = %v", b.Title, b.Authors, b.Series)
+	}
+}
+
+// A newer dictionary whose Author is the packet's list joined says nothing
+// new about the authors, so the list is not collapsed into one.
+func TestSaveKeepsAuthorsApartUnderANewerDictionary(t *testing.T) {
+	doc := pdftest.Doc{
+		Info: map[string]string{"Title": "(Newer)", "Author": "(Ann One; Bo Two)", "ModDate": "(D:20240101000000Z)"},
+		XMP: pdftest.Packet(`<dc:title>Older</dc:title><dc:creator><rdf:Seq><rdf:li>Ann One</rdf:li><rdf:li>Bo Two</rdf:li></rdf:Seq></dc:creator>
+<xmp:MetadataDate>2020-01-01T00:00:00Z</xmp:MetadataDate>`),
+	}
+
+	eachLayout(t, doc, func(t *testing.T, path string) {
+		mustSave(t, path, func(b *pdf.Book) { b.Publisher = "Pub" })
+
+		b := open(t, path)
+		if b.Title != "Newer" || !reflect.DeepEqual(b.Authors, []string{"Ann One", "Bo Two"}) {
+			t.Errorf("Title = %q, Authors = %q", b.Title, b.Authors)
+		}
+	})
+}
+
 // The dictionary's Author is one string, so several authors are joined there
 // while XMP keeps them apart.
 func TestSaveJoinsAuthorsInTheInformationDictionary(t *testing.T) {
@@ -221,11 +269,12 @@ func TestSaveKeepsTheFileModeAndLeavesNoTemporaryFile(t *testing.T) {
 
 func TestSaveRefusesASignedOrCertifiedPDF(t *testing.T) {
 	for name, catalog := range map[string]string{
-		"signed":    "/AcroForm <</Fields [] /SigFlags 3>>",
-		"certified": "/Perms <</DocMDP 9 0 R>>",
+		"signed":               "/AcroForm <</Fields [] /SigFlags 3>>",
+		"certified":            "/Perms <</DocMDP 9 0 R>>",
+		"signed, by reference": "/AcroForm <</Fields [] /SigFlags 8 0 R>>",
 	} {
 		t.Run(name, func(t *testing.T) {
-			path := pdftest.Build(t, pdftest.Doc{Info: map[string]string{"Title": "(T)"}, Catalog: catalog})
+			path := pdftest.Build(t, pdftest.Doc{Info: map[string]string{"Title": "(T)"}, Catalog: catalog, Objects: []string{"3"}})
 			before := read(t, path)
 
 			if err := save(t, path, func(b *pdf.Book) { b.Title = "New" }); err == nil || !strings.Contains(err.Error(), "refusing") {

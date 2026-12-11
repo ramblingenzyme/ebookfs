@@ -17,6 +17,7 @@ import (
 
 	"github.com/ramblingenzyme/ebookfs/internal/book"
 	epubfile "github.com/ramblingenzyme/ebookfs/pkg/epub"
+	"github.com/ramblingenzyme/ebookfs/pkg/library/internal/formats"
 )
 
 func Parse(bpath string) (*book.Bib, error) {
@@ -39,6 +40,7 @@ func bib(b *epubfile.Book) (*book.Bib, error) {
 		SortTitle:   b.SortTitle,
 		Description: b.Description,
 		Language:    b.Language,
+		Series:      (*formats.Series)(b.Series).Ref(),
 		Publisher:   b.Publisher,
 		Rights:      b.Rights,
 		Pubdate:     b.Pubdate(),
@@ -59,15 +61,6 @@ func bib(b *epubfile.Book) (*book.Bib, error) {
 	bib.Contributors = book.FirstOf(bib.Contributors, func(c book.Contributor) book.Contributor { return c })
 	if bib.CoverPath != "" {
 		bib.CoverSize = b.Size(bib.CoverPath)
-	}
-
-	if b.Series != nil {
-		index := b.Series.Index
-		if !book.ValidSeriesIndex(index) {
-			index = "1"
-		}
-
-		bib.Series = &book.SeriesRef{Name: b.Series.Name, Index: index}
 	}
 
 	return bib, nil

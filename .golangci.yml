@@ -39,7 +39,9 @@ linters:
             - $gostd
             - github.com/ramblingenzyme/ebookfs/pkg
             - github.com/ramblingenzyme/ebookfs/internal/atomicfs
+            - github.com/ramblingenzyme/ebookfs/internal/identifier
             - github.com/ramblingenzyme/ebookfs/internal/util
+            - github.com/ramblingenzyme/ebookfs/internal/xml
             # TODO: drop once the library owns its domain model (TODO.md,
             # Boundaries).
             - github.com/ramblingenzyme/ebookfs/internal/book

@@ -62,3 +62,20 @@ func TestWalkFailsOnUnsearchableBookDir(t *testing.T) {
 		t.Errorf("Walk: err = %v, want a permission error", err)
 	}
 }
+
+// The epub is the book, as it was before PDFs were a format, though the PDF
+// sorts first.
+func TestWalkPrefersTheEpub(t *testing.T) {
+	s, root := newStore(t)
+	dir := "Author, A/Book One (1)"
+	writeBook(t, root, dir, "Book One - A.epub", "book1", &book.Meta{ID: 1})
+
+	if err := os.WriteFile(filepath.Join(root, dir, "Appendix.pdf"), nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	got, err := s.Walk()
+	if err != nil || len(got) != 1 || got[0].Format != book.FormatEPUB {
+		t.Errorf("Walk = %v, %v, want the epub", got, err)
+	}
+}

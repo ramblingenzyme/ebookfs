@@ -52,7 +52,7 @@ func buildTestEpub(t *testing.T, title string, authors ...string) []byte {
 func ingestTestEpub(t *testing.T, lib *library.Library, data []byte) *library.Book {
 	t.Helper()
 
-	h, err := lib.CreateIngest()
+	h, err := lib.CreateIngest("book.epub")
 	if err != nil {
 		t.Fatalf("CreateIngest: %v", err)
 	}

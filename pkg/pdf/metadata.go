@@ -4,7 +4,9 @@ import (
 	"encoding/xml"
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
+	"strings"
 
 	"github.com/ramblingenzyme/ebookfs/pkg/pdf/internal/cos"
 	"github.com/ramblingenzyme/ebookfs/pkg/pdf/internal/xmp"
@@ -72,16 +74,24 @@ type accessor struct {
 	single bool
 }
 
-// text is a string field: empty is no value.
+// filled drops blank values. XMP writers leave empty properties behind, which
+// would otherwise hide a real value in the dictionary and, on save, delete it.
+func filled(v []string) []string {
+	var out []string
+
+	for _, s := range v {
+		if strings.TrimSpace(s) != "" {
+			out = append(out, s)
+		}
+	}
+
+	return out
+}
+
+// text is a string field: blank is no value.
 func text(p func(*Metadata) *string) accessor {
 	return accessor{
-		get: func(m *Metadata) []string {
-			if s := *p(m); s != "" {
-				return []string{s}
-			}
-
-			return nil
-		},
+		get: func(m *Metadata) []string { return filled([]string{*p(m)}) },
 		set: func(m *Metadata, v []string) {
 			*p(m) = ""
 			if len(v) > 0 {
@@ -94,7 +104,7 @@ func text(p func(*Metadata) *string) accessor {
 
 func list(p func(*Metadata) *[]string) accessor {
 	return accessor{
-		get: func(m *Metadata) []string { return *p(m) },
+		get: func(m *Metadata) []string { return filled(*p(m)) },
 		set: func(m *Metadata, v []string) { *p(m) = v },
 	}
 }
@@ -103,7 +113,7 @@ func list(p func(*Metadata) *[]string) accessor {
 func series() accessor {
 	return accessor{
 		get: func(m *Metadata) []string {
-			if m.Series == nil {
+			if m.Series == nil || len(filled([]string{m.Series.Name})) == 0 {
 				return nil
 			}
 
@@ -164,6 +174,14 @@ func readSources(f *File) (sources, error) {
 		return s, err
 	}
 
+	if err = inlineStrings(f, s.info.d, slices.Collect(maps.Keys(s.info.d))...); err != nil {
+		return s, err
+	}
+
+	if err = inlineStrings(f, s.catalog.d, "Lang"); err != nil {
+		return s, err
+	}
+
 	s.packet.p, err = readPacket(f, s.catalog.d)
 
 	switch {
@@ -185,6 +203,23 @@ func resolveDict(f *File, key cos.Name) (cos.Dict, error) {
 	d, _ := o.(cos.Dict)
 
 	return d, err
+}
+
+// inlineStrings replaces each of d's entries under keys that refers to a string
+// (§7.3.10) with that string. Other references stay, since a save writes d back.
+func inlineStrings(f *File, d cos.Dict, keys ...cos.Name) error {
+	for _, key := range keys {
+		o, err := f.x.Resolve(d[key])
+		if err != nil {
+			return err
+		}
+
+		if s, ok := o.(cos.String); ok {
+			d[key] = s
+		}
+	}
+
+	return nil
 }
 
 // errBadPacket marks an XMP packet that cannot be decoded or parsed. It does
@@ -224,11 +259,20 @@ func badPacket(err error) error {
 	return err
 }
 
+// agree reports whether the packet says what the information dictionary does.
+// Where they agree, the packet's list keeps apart authors the dictionary joins.
+func (s *sources) agree(f field) bool {
+	packet, _ := s.packet.value(f)
+	info, _ := s.info.value(f)
+
+	return slices.Equal(s.info.form(packet), s.info.form(info))
+}
+
 // read takes f from the first store, in the order the package doc says a
 // reader should trust them, that holds a value for it.
 func (s *sources) read(f field) []string {
 	trust := []store{s.packet, s.info, s.catalog}
-	if s.preferInfo {
+	if s.preferInfo && !s.agree(f) {
 		trust = []store{s.info, s.packet, s.catalog}
 	}
 

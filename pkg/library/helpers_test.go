@@ -128,7 +128,7 @@ func tryIngest(t *testing.T, lib *Library, data []byte) (*Book, error) {
 	//goland:noinspection DuplicatedCode
 	t.Helper()
 
-	h, err := lib.CreateIngest()
+	h, err := lib.CreateIngest("book.epub")
 	if err != nil {
 		t.Fatalf("CreateIngest: %v", err)
 	}

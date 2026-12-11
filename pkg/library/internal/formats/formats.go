@@ -32,12 +32,17 @@ var ErrUnknownFormat = errors.New("unrecognized file format")
 // invalid for it.
 var ErrInvalidBook = errors.New("invalid book file")
 
+// ErrNoTitle means the file states no title, which every path in the library is
+// built from. Parse returns it beside the rest of the record, so ingest can
+// supply one.
+var ErrNoTitle = errors.New("no title")
+
 // ErrUnsupported means the format does not support this operation.
 var ErrUnsupported = errors.New("format does not support this operation")
 
 // IsIO reports whether err came from reading the file rather than from its
-// contents. pkg/epub passes I/O failures through unwrapped, so they keep their
-// *fs.PathError.
+// contents. pkg/epub and pkg/pdf pass I/O failures through
+// unwrapped, so they keep their *fs.PathError.
 func IsIO(err error) bool {
 	var pe *fs.PathError
 	return errors.As(err, &pe)
@@ -57,7 +62,8 @@ type Format interface {
 	// registry does not open the file repeatedly. Parse must match.
 	Detect(path string) (bool, error)
 
-	// Parse reads the bibliographic metadata from the file at path.
+	// Parse reads the bibliographic metadata from the file at path. The record
+	// is valid beside ErrNoTitle, and with no other error.
 	Parse(path string) (*book.Bib, error)
 
 	// Rewrite applies edits to the file at path and returns the updated Bib.

@@ -149,7 +149,8 @@ func unpredict(p Dict, data []byte) ([]byte, error) {
 
 	colors, bpc, columns := param(p, "Colors", 1), param(p, "BitsPerComponent", 8), param(p, "Columns", 1)
 	bpp := max(1, (colors*bpc+7)/8)
-	row := (colors*bpc*columns + 7) / 8
+	// A row is at most the data, so a file claiming terabyte rows allocates none.
+	row := min((colors*bpc*columns+7)/8, len(data))
 
 	switch {
 	case pred == 2 && bpc == 8:

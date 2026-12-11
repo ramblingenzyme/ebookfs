@@ -42,7 +42,10 @@ type (
 	Format      = book.Format
 )
 
-const FormatEPUB = book.FormatEPUB
+const (
+	FormatEPUB = book.FormatEPUB
+	FormatPDF  = book.FormatPDF
+)
 
 // Reader is an open book file. It shows the book as it was when opened.
 type Reader = formats.Reader

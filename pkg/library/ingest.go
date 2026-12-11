@@ -6,7 +6,9 @@ import (
 	"io"
 	"log/slog"
 	"os"
+	"path/filepath"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/ramblingenzyme/ebookfs/internal/book"
@@ -50,16 +52,32 @@ func removeTemp(path string) {
 	}
 }
 
-func (l *Library) CreateIngest() (IngestHandle, error) {
+// CreateIngest stages an upload of the file called filename. A PDF that states
+// no title, or "Untitled", takes filename as its title, without the extension.
+func (l *Library) CreateIngest(filename string) (IngestHandle, error) {
 	f, err := os.CreateTemp(l.inboxTemp, "upload-*")
 	if err != nil {
 		return nil, err
 	}
 
-	return &ingestHandle{file: f, ingestFn: l.ingestPath}, nil
+	ingest := func(path string) (*Book, error) { return l.ingestPath(path, titleFrom(filename)) }
+
+	return &ingestHandle{file: f, ingestFn: ingest}, nil
 }
 
-func (l *Library) ingestPath(srcPath string) (*Book, error) {
+// titleFrom drops a book file's extension and nothing else, since a title can
+// hold a dot of its own: "Vol. 2".
+func titleFrom(filename string) string {
+	ext := filepath.Ext(filename)
+	if _, ok := book.FormatFromExtension(ext); ok {
+		filename = strings.TrimSuffix(filename, ext)
+	}
+
+	return strings.TrimSpace(filename)
+}
+
+// ingestPath files the book at srcPath, under title if the file is untitled.
+func (l *Library) ingestPath(srcPath, title string) (*Book, error) {
 	// Removed only once ingest returns, since a PreParse hook may hand back a
 	// file inside it.
 	hookTempDir, err := os.MkdirTemp(l.inboxTemp, "hooks-*")
@@ -81,7 +99,7 @@ func (l *Library) ingestPath(srcPath string) (*Book, error) {
 	}
 
 	// Parsed before ingestMu is taken, so bulk uploads parse in parallel.
-	f, bib, err := l.parse(processedPath)
+	f, bib, err := l.parse(processedPath, title)
 	if err != nil {
 		return nil, err
 	}
@@ -101,9 +119,9 @@ func (l *Library) ingestPath(srcPath string) (*Book, error) {
 
 	// Hooks may amend the bibliographic fields used for duplicate detection
 	// and filing, so run them before checking those fields.
-	bib, err = l.hooks.preCommit(f, processedPath, bib)
+	bib, err = l.hooks.preCommit(f, processedPath, bib, title)
 	if err != nil {
-		return nil, fmt.Errorf("pre-commit hook: %w", err)
+		return nil, err
 	}
 
 	if err := l.rejectDuplicate(bib, f.Format()); err != nil {
@@ -160,15 +178,20 @@ func (l *Library) nameByFormat(path string) (string, error) {
 	return named, nil
 }
 
-// parse detects path's format and reads its record. A parse failure that is
-// not I/O is wrapped in ErrInvalidBook.
-func (l *Library) parse(path string) (formats.Format, *book.Bib, error) {
+// parse detects path's format and reads its record. A file stating no title
+// passes if there is a title to give it, and the record's is left empty. A
+// parse failure that is not I/O is wrapped in ErrInvalidBook.
+func (l *Library) parse(path, title string) (formats.Format, *book.Bib, error) {
 	f, err := l.formats.Detect(path)
 	if err != nil {
 		return nil, nil, err
 	}
 
 	bib, err := f.Parse(path)
+	if title != "" && errors.Is(err, formats.ErrNoTitle) {
+		return f, bib, nil
+	}
+
 	if err != nil && !formats.IsIO(err) {
 		err = fmt.Errorf("%w: %w", formats.ErrInvalidBook, err)
 	}

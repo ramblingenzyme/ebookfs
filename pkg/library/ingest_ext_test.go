@@ -11,6 +11,7 @@ import (
 	"testing"
 
 	"github.com/ramblingenzyme/ebookfs/internal/testing/epubtest"
+	"github.com/ramblingenzyme/ebookfs/internal/testing/pdftest"
 	"github.com/ramblingenzyme/ebookfs/pkg/library"
 )
 
@@ -227,6 +228,101 @@ func TestIngestPreservesAllMetadataFields(t *testing.T) {
 
 	if ids["id"] != "test-uuid-12345" {
 		t.Errorf("Identifiers[id] = %q, want %q", ids["id"], "test-uuid-12345")
+	}
+}
+
+// The title goes into the file, so a rebuild reads back what ingest indexed.
+func TestIngestTitlesAPDFThatStatesNone(t *testing.T) {
+	for _, tc := range []struct {
+		filename string
+		info     map[string]string
+		want     string
+	}{
+		{"Vol. 2.PDF", nil, "Vol. 2"},
+		{"Vol. 2", nil, "Vol. 2"},
+		{"scan0001.pdf", map[string]string{"Title": "(Its Own)"}, "Its Own"},
+		{"cairo.pdf", map[string]string{"Title": "(Untitled)"}, "cairo"},
+		{"Untitled.pdf", nil, "Untitled"},
+	} {
+		t.Run(tc.filename, func(t *testing.T) {
+			lib := openTestLibrary(t)
+
+			b, err := tryIngestAs(t, lib, tc.filename, pdftest.Bytes(pdftest.Doc{Info: tc.info}))
+			if err != nil {
+				t.Fatalf("Ingest: %v", err)
+			}
+
+			if err := lib.Reindex(); err != nil {
+				t.Fatal(err)
+			}
+
+			got, err := lib.Get(b.ID())
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			if got.Title() != tc.want || got.Authors()[0].Name != "Unknown" || got.Format() != library.FormatPDF {
+				t.Errorf("%q by %v as %s, want %q by Unknown as pdf", got.Title(), got.Authors(), got.Format(), tc.want)
+			}
+
+			if want := filepath.Join("Unknown", tc.want+" (1)", tc.want+" - Unknown.pdf"); got.Path() != want {
+				t.Errorf("path = %q, want %q", got.Path(), want)
+			}
+		})
+	}
+}
+
+func TestIngestRefusesAPDFItCannotTitle(t *testing.T) {
+	signed := pdftest.Doc{Catalog: "/AcroForm <</SigFlags 3>>"}
+
+	for name, filename := range map[string]string{
+		"no filename to use":    ".pdf",
+		"signed, so not edited": "book.pdf",
+	} {
+		t.Run(name, func(t *testing.T) {
+			lib := openTestLibrary(t)
+			if _, err := tryIngestAs(t, lib, filename, pdftest.Bytes(signed)); err == nil {
+				t.Error("Ingest succeeded")
+			}
+
+			if got, err := lib.Search(library.Query{}); err != nil || len(got) != 0 {
+				t.Errorf("Search = %v, %v, want no books", got, err)
+			}
+		})
+	}
+}
+
+type titleHook struct {
+	library.HookBase
+	title string
+}
+
+func (h titleHook) PreCommit(bib *library.Bib) error {
+	bib.Title = h.title
+	return nil
+}
+
+func TestHookTitlesAnUntitledPDF(t *testing.T) {
+	for title, ok := range map[string]bool{"From A Hook": true, "": false} {
+		lib := openTestLibrary(t)
+		if err := lib.AddHook(titleHook{title: title}); err != nil {
+			t.Fatal(err)
+		}
+
+		b, err := tryIngestAs(t, lib, "scan.pdf", pdftest.Bytes(pdftest.Doc{}))
+		if (err == nil) != ok {
+			t.Fatalf("hook titling it %q: err = %v", title, err)
+		}
+
+		if ok && b.Title() != title {
+			t.Errorf("title = %q, want %q", b.Title(), title)
+		}
+	}
+}
+
+func TestIngestTellsABrokenPDFFromAnUnknownFile(t *testing.T) {
+	if _, err := tryIngestAs(t, openTestLibrary(t), "x.pdf", []byte("%PDF-1.7\nnothing")); !errors.Is(err, library.ErrInvalidBook) {
+		t.Errorf("err = %v, want ErrInvalidBook", err)
 	}
 }
 

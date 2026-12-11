@@ -127,7 +127,7 @@ func TestConcurrentDuplicateIngestRejected(t *testing.T) {
 
 	for range 3 {
 		wg.Go(func() {
-			h, err := lib.CreateIngest()
+			h, err := lib.CreateIngest("book.epub")
 			if err != nil {
 				mu.Lock()
 

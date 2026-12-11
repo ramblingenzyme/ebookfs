@@ -9,6 +9,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **PDF books.** Copy a PDF into `inbox/` and it is filed, searched, edited, synced and served over OPDS like an epub. One that states no title takes its filename, and one that states no author is filed under `Unknown`. PDFs have no cover and hold no contributor roles. Encrypted PDFs are refused, and signed ones cannot be edited.
+
+- `pkg/pdf`, a standalone package for reading and writing PDF metadata.
+
 - **`Book.Format()` and `library.Format`.** Each book reports its file format, such as `library.FormatEPUB`, and `Format.MediaType()` gives its media type. The first startup after upgrading reindexes.
 
 - **`opf` command.** `cmd/opf` prints an epub's raw package document (the OPF) to stdout, for piping into `xmllint` or reading directly. It takes one epub path and touches no library or config, building only on `pkg/epub`. A dev/operator tool, not shipped in the Docker image.
@@ -18,6 +22,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `pkg/epub` reports a plain zip, such as a `.cbz`, as `ErrNotEpub` instead of `ErrContainer`.
 
 ### Changed
+
+- **`Library.CreateIngest` takes the upload's filename**, the title of last resort for a PDF.
 
 - **`EpubReader` is now `Reader`.** `Library.Content` and the hooks' `openFile` return it, and it has no `OPF()` method. `Book.EpubPath()` and `Book.EpubSize()` are now `Path()` and `Size()`. Match a reader's errors against `library.ErrClosed` and `library.ErrNoCover`, not the `pkg/epub` values.
 

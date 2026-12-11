@@ -45,10 +45,15 @@ func ingestTestEpub(t *testing.T, lib *library.Library, data []byte) *library.Bo
 
 // tryIngest returns Ingest's error, and fails the test on any earlier step.
 func tryIngest(t *testing.T, lib *library.Library, data []byte) (*library.Book, error) {
+	t.Helper()
+	return tryIngestAs(t, lib, "book.epub", data)
+}
+
+func tryIngestAs(t *testing.T, lib *library.Library, filename string, data []byte) (*library.Book, error) {
 	//goland:noinspection DuplicatedCode
 	t.Helper()
 
-	h, err := lib.CreateIngest()
+	h, err := lib.CreateIngest(filename)
 	if err != nil {
 		t.Fatalf("CreateIngest: %v", err)
 	}

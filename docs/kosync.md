@@ -57,7 +57,7 @@ The document-ID to book-ID index used for lookup is a separate in-memory map, no
 The index is rebuilt from the sidecars at every startup. That scan costs one small read per book, which is why the index is not persisted — a second copy of the document IDs would drift from the sidecars it derives from. If startup restore ever becomes slow at a large library, a persisted snapshot of the index is the upgrade path. During the rebuild:
 - All books in the library are scanned
 - Each book's kosync sidecar is read to extract document IDs
-- Books without a sidecar get one created (the document ID is computed from the epub)
+- Books without a sidecar get one created (the document ID is computed from the book file)
 - Books with corrupt sidecars are skipped and logged as errors. The file is left untouched, so its progress can still be recovered by hand
 
 ## Protocol Compatibility

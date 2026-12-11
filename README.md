@@ -47,7 +47,7 @@ sudo umount /mnt/ebookfs
 
 - **9P is the only write path**: everything below is reachable by mounting the server
 - **Metadata as files**: read/write title, authors, series, publisher, rights, subjects, contributors, tags, status, rating, cover via the filesystem
-- **Synthetic inbox**: `cp` an epub into `inbox/`; the server parses, validates, and files it atomically on close
+- **Synthetic inbox**: `cp` an epub or PDF into `inbox/`; the server parses, validates, and files it atomically on close
 - **Live search**: Plan 9 clone-style API under `search/`: allocate a handle, write a query (`title:`, `author:`, `tag:`, `series:`, `status:`, `id:`, combinable with `+`), read live results back
 - **Bulk operations via `ctl`**: a root control file for renaming/merging authors, tags, and series, and for tagging or setting status/rating across many books at once, without a round-trip per book. `log` keeps a timestamped history of past commands and results; `help` documents every command
 - **OPDS catalog**: an optional read-only OPDS 1.2 / 2.0 feed at `/opds`, off by default, for ebook reader apps that browse, search and download over HTTP
@@ -55,7 +55,8 @@ sudo umount /mnt/ebookfs
 - **Zero runtime deps**: single static binary, clean ARM cross-compile, ~15 MB Docker image
 
 ## Limitations
-- No PDF, mobi, cbz support, only epub
+- No mobi or cbz support, only epub and PDF
+- PDFs have no cover. Encrypted ones are refused, and signed ones cannot be edited
 - No DRM removal
 - No authentication or transport encryption. See [docs/security.md](./docs/security.md) before exposing the server beyond a trusted network
 - Kosync supports one pre-provisioned account only; multi-user sync is not planned

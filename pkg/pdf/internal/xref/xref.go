@@ -14,6 +14,7 @@ package xref
 
 import (
 	"bytes"
+	"errors"
 	"fmt"
 	"io"
 
@@ -27,6 +28,8 @@ const maxRefDepth = 32
 // tailSize is how far from the end §7.5.5's startxref is searched for. Writers
 // leave at most a few bytes after %%EOF, but some pad with a kilobyte of nulls.
 const tailSize = 1024
+
+const headSize = 1024
 
 type entry struct {
 	kind byte  // 0 free, 1 in use, 2 in an object stream
@@ -46,25 +49,42 @@ type Table struct {
 
 	startxref int64
 	entries   map[int64]entry
+	added     int // entries read, superseded ones included
 	next      int64
 	objStms   map[int64]*objStm
 }
 
 // Open reads the header and every cross-reference section. It resolves no
 // objects, so it fails only on the file structure.
+//
+// §7.5.2's header is accepted within the first kilobyte, after junk some
+// mailers prepend. Offsets then count from the start of the file or from the
+// header, and whichever finds the cross-reference sections is right.
 func Open(r io.ReaderAt, size int64) (*Table, error) {
-	t := &Table{r: r, size: size, entries: map[int64]entry{}, objStms: map[int64]*objStm{}}
-
-	// §7.5.2's header. Readers accept it within the first kilobyte, after junk
-	// some mailers prepend, so this does too.
-	head, err := t.read(0, min(size, tailSize))
+	head, err := newTable(r, size).read(0, min(size, headSize))
 	if err != nil {
 		return nil, err
 	}
 
-	if !bytes.Contains(head, []byte("%PDF-")) {
+	junk := int64(bytes.Index(head, []byte("%PDF-")))
+	if junk < 0 {
 		return nil, fmt.Errorf("%w: no %%PDF- header", cos.ErrMalformed)
 	}
+
+	t, err := open(r, size)
+	if junk > 0 && errors.Is(err, cos.ErrMalformed) {
+		return open(io.NewSectionReader(r, junk, size-junk), size-junk)
+	}
+
+	return t, err
+}
+
+func newTable(r io.ReaderAt, size int64) *Table {
+	return &Table{r: r, size: size, entries: map[int64]entry{}, objStms: map[int64]*objStm{}}
+}
+
+func open(r io.ReaderAt, size int64) (_ *Table, err error) {
+	t := newTable(r, size)
 
 	if t.startxref, err = t.findStartxref(); err != nil {
 		return nil, err

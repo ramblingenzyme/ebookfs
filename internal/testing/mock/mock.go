@@ -94,13 +94,13 @@ func (h IngestHandle) Ingest() (*library.Book, error) {
 }
 
 type Ingester struct {
-	CreateIngestFn func() (library.IngestHandle, error)
+	CreateIngestFn func(string) (library.IngestHandle, error)
 	IngestFn       func(string) (*library.Book, error)
 }
 
-func (i Ingester) CreateIngest() (library.IngestHandle, error) {
+func (i Ingester) CreateIngest(filename string) (library.IngestHandle, error) {
 	if i.CreateIngestFn != nil {
-		return i.CreateIngestFn()
+		return i.CreateIngestFn(filename)
 	}
 
 	return IngestHandle{IngestFn: i.IngestFn}, nil

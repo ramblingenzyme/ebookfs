@@ -21,9 +21,9 @@ import (
 // current series, resolved against the live snapshot under the per-book lock.
 //
 // SortTitle follows the same nil/empty rules. Changing Title without a SortTitle
-// clears the sort title; package library/internal/epub applies that rule.
+// clears the sort title; package library/internal/formats applies that rule.
 type Edits struct {
-	// Bib fields (written to the epub OPF).
+	// Bib fields (written to the book file).
 	Title        *string
 	SortTitle    *string
 	Description  *string

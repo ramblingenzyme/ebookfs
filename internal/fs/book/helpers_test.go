@@ -18,7 +18,7 @@ func ingestedBook(t *testing.T) (*library.Library, *library.Book) {
 
 	t.Cleanup(func() { lib.Close() })
 
-	h, err := lib.CreateIngest()
+	h, err := lib.CreateIngest("book.epub")
 	if err != nil {
 		t.Fatal(err)
 	}

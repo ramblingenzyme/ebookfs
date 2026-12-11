@@ -52,6 +52,14 @@ func TestDecode(t *testing.T) {
 			[]byte{1, 2, 3, 2, 3, 4, 2, 2, 3, 2, 2, 3},
 		},
 		{
+			"PNG row longer than the data",
+			cos.Dict{"Filter": cos.Name("FlateDecode"), "DecodeParms": cos.Dict{
+				"Predictor": int64(12), "Colors": int64(65535), "BitsPerComponent": int64(65535), "Columns": int64(65535),
+			}},
+			deflate([]byte{0, 1, 2}),
+			[]byte{1, 2},
+		},
+		{
 			"TIFF predictor",
 			cos.Dict{"Filter": cos.Name("FlateDecode"), "DecodeParms": cos.Dict{"Predictor": int64(2), "Columns": int64(3)}},
 			deflate([]byte{1, 1, 1, 5, 1, 1}),

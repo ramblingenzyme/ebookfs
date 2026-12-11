@@ -18,16 +18,19 @@ type Format string
 
 const (
 	FormatEPUB Format = "epub"
+	FormatPDF  Format = "pdf"
 )
 
-// Formats lists every recognized format.
-var Formats = []Format{FormatEPUB}
+// Formats lists every recognized format. A book directory holding files in
+// several is the first one's book.
+var Formats = []Format{FormatEPUB, FormatPDF}
 
 // Extension returns the file extension including the leading dot.
 func (f Format) Extension() string { return "." + string(f) }
 
 var mediaTypes = map[Format]string{
 	FormatEPUB: "application/epub+zip",
+	FormatPDF:  "application/pdf",
 }
 
 // MediaType returns the format's IANA media type, or application/octet-stream

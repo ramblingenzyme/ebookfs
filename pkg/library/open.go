@@ -12,6 +12,7 @@ import (
 	"github.com/ramblingenzyme/ebookfs/pkg/library/internal/formats"
 	"github.com/ramblingenzyme/ebookfs/pkg/library/internal/fsutil"
 	"github.com/ramblingenzyme/ebookfs/pkg/library/internal/index"
+	"github.com/ramblingenzyme/ebookfs/pkg/library/internal/pdf"
 	"github.com/ramblingenzyme/ebookfs/pkg/library/internal/reconcile"
 	"github.com/ramblingenzyme/ebookfs/pkg/library/internal/store"
 )
@@ -92,7 +93,7 @@ func openLocked(cfg Config, o options, lockFile *os.File) (*Library, error) {
 	lib := &Library{
 		store:     store.New(cfg.Root),
 		index:     idx,
-		formats:   formats.NewRegistry(epub.NewFormat()),
+		formats:   formats.NewRegistry(epub.NewFormat(), pdf.NewFormat()),
 		stateDir:  cfg.StateDir,
 		inboxTemp: cfg.InboxTemp,
 		lockFile:  lockFile,

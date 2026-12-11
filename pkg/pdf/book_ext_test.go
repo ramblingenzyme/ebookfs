@@ -3,6 +3,7 @@ package pdf_test
 import (
 	"bytes"
 	"errors"
+	"fmt"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -158,6 +159,62 @@ func TestOpenIgnoresANonStringEntry(t *testing.T) {
 	}
 }
 
+// §7.3.10: any value may be a reference, and some writers make every one so.
+func TestOpenFollowsReferencesToStrings(t *testing.T) {
+	doc := pdftest.Doc{
+		Info: map[string]string{"Title": "8 0 R", "Author": "9 0 R", "ModDate": "10 0 R"},
+		XMP: pdftest.Packet(`<dc:title><rdf:Alt><rdf:li xml:lang="x-default">Older</rdf:li></rdf:Alt></dc:title>
+<xmp:MetadataDate>2020-01-01T00:00:00Z</xmp:MetadataDate>`),
+		Catalog: "/Lang 11 0 R",
+		Objects: []string{"(Title)", "(Author)", "(D:20240101000000Z)", "(en)"},
+	}
+
+	eachLayout(t, doc, func(t *testing.T, path string) {
+		b := open(t, path)
+		if b.Title != "Title" || !reflect.DeepEqual(b.Authors, []string{"Author"}) || b.Language != "en" {
+			t.Errorf("Title = %q, Authors = %q, Language = %q", b.Title, b.Authors, b.Language)
+		}
+	})
+}
+
+// An empty XMP property is a writer's leftover, not a statement that the
+// document has no title.
+func TestOpenSkipsBlankXMPValues(t *testing.T) {
+	for name, props := range map[string]string{
+		"empty item":  `<dc:title><rdf:Alt><rdf:li xml:lang="x-default"/></rdf:Alt></dc:title><dc:creator><rdf:Seq><rdf:li/></rdf:Seq></dc:creator>`,
+		"no items":    `<dc:title><rdf:Alt/></dc:title><dc:creator><rdf:Seq/></dc:creator>`,
+		"white space": "<dc:title>\n</dc:title><dc:creator><rdf:Seq><rdf:li> </rdf:li></rdf:Seq></dc:creator>",
+	} {
+		t.Run(name, func(t *testing.T) {
+			b := open(t, pdftest.Build(t, pdftest.Doc{
+				Info: map[string]string{"Title": "(Title)", "Author": "(Author)"},
+				XMP:  pdftest.Packet(props),
+			}))
+			if b.Title != "Title" || !reflect.DeepEqual(b.Authors, []string{"Author"}) {
+				t.Errorf("Title = %q, Authors = %q, want the dictionary's", b.Title, b.Authors)
+			}
+		})
+	}
+}
+
+// Offsets in a file with junk before its header count from either the file's
+// start or the header's.
+func TestOpenAndSaveWithJunkBeforeTheHeader(t *testing.T) {
+	doc := pdftest.Doc{Info: map[string]string{"Title": "(Title)"}}
+
+	eachLayout(t, doc, func(t *testing.T, path string) {
+		if err := os.WriteFile(path, append([]byte("From a mailer\n\n"), read(t, path)...), 0o644); err != nil {
+			t.Fatal(err)
+		}
+
+		mustSave(t, path, func(b *pdf.Book) { b.Publisher = "Pub" })
+
+		if b := open(t, path); b.Title != "Title" || b.Publisher != "Pub" {
+			t.Errorf("Title = %q, Publisher = %q", b.Title, b.Publisher)
+		}
+	})
+}
+
 func TestOpenWithNoMetadata(t *testing.T) {
 	eachLayout(t, pdftest.Doc{}, func(t *testing.T, path string) {
 		b := open(t, path)
@@ -293,6 +350,70 @@ func TestOpenSurvivesHostileNesting(t *testing.T) {
 
 	if _, err := pdf.Open(path); !errors.Is(err, pdf.ErrNotPDF) {
 		t.Errorf("Open err = %v, want ErrNotPDF", err)
+	}
+}
+
+// xrefStreamFile is a PDF whose object 6 is the raw body objStm, at offset 9,
+// and whose only cross-reference section is a stream of entries.
+func xrefStreamFile(t *testing.T, objStm, dict string, entries []byte) string {
+	t.Helper()
+
+	head := "%PDF-1.7\n6 0 obj\n" + objStm + "\nendobj\n"
+	data := fmt.Appendf(nil, "%s9 0 obj\n<</Type /XRef /Root 1 0 R /Size 10 %s /Length %d>>\nstream\n%s\nendstream\nendobj\nstartxref\n%d\n%%%%EOF\n",
+		head, dict, len(entries), entries, len(head))
+
+	path := filepath.Join(t.TempDir(), "hostile.pdf")
+	if err := os.WriteFile(path, data, 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	return path
+}
+
+// Each file would exhaust memory or the stack, which no caller can recover
+// from, or panic.
+func TestOpenSurvivesAHostileCrossReferenceStream(t *testing.T) {
+	const objStm = "<</Type /ObjStm /N 1 /First 4 /Length %s>>\nstream\n1 0 <<>>\nendstream"
+
+	for _, tc := range []struct {
+		name, length, dict string
+		entries            []byte
+	}{
+		{"entries of no width", "8", "/W [0 0 0] /Index [0 9000000000000000000]", nil},
+		{"index that overflows when doubled", "8", "/W [1 1 8] /Index [1 1 6 1]", []byte{2, 6, 0x40, 0, 0, 0, 0, 0, 0, 0, 1, 9, 0, 0, 0, 0, 0, 0, 0, 0}},
+		{"object stream holding its own Length", "1 0 R", "/W [1 1 1] /Index [1 1 6 1]", []byte{2, 6, 0, 1, 9, 0}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			path := xrefStreamFile(t, fmt.Sprintf(objStm, tc.length), tc.dict, tc.entries)
+			if _, err := pdf.Open(path); !errors.Is(err, pdf.ErrNotPDF) {
+				t.Errorf("Open err = %v, want ErrNotPDF", err)
+			}
+		})
+	}
+}
+
+// A packet over the limits is ignored, as any unreadable one is.
+func TestOpenSurvivesAHostilePacket(t *testing.T) {
+	var nested strings.Builder
+	for i := range 20000 {
+		fmt.Fprintf(&nested, `<a xmlns:p%d="x">`, i)
+	}
+
+	nested.WriteString(strings.Repeat("</a>", 20000))
+
+	for name, props := range map[string]string{
+		"nesting":  nested.String(),
+		"elements": strings.Repeat("<a/>", 1<<19),
+	} {
+		t.Run(name, func(t *testing.T) {
+			doc := pdftest.Doc{
+				Info: map[string]string{"Title": "(Title)"},
+				XMP:  pdftest.Packet("<dc:title>Packet</dc:title>" + props),
+			}
+			if got := open(t, pdftest.Build(t, doc)).Title; got != "Title" {
+				t.Errorf("Title = %q, want the dictionary's", got)
+			}
+		})
 	}
 }
 

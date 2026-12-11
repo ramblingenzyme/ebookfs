@@ -80,7 +80,7 @@ func newHookedRegistry(t *testing.T) (*library.Library, *BookRegistry, *titleVie
 func ingestRegistryBook(t *testing.T, lib *library.Library, title string) *library.Book {
 	t.Helper()
 
-	h, err := lib.CreateIngest()
+	h, err := lib.CreateIngest("book.epub")
 	if err != nil {
 		t.Fatalf("CreateIngest: %v", err)
 	}

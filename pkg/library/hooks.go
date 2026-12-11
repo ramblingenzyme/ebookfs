@@ -6,6 +6,7 @@ import (
 	"maps"
 	"os"
 	"slices"
+	"strings"
 	"sync"
 
 	"github.com/ramblingenzyme/ebookfs/internal/book"
@@ -50,7 +51,9 @@ type Hook interface {
 	//
 	// Pubdate, Identifiers, CoverPath, OpfSize and CoverSize cannot be written
 	// to the file, and changing one fails the ingest. An amendment an edit
-	// would refuse, such as an empty title, also fails it.
+	// would refuse, such as an empty title or a contributor role in a PDF,
+	// also fails it. Every PreCommit sees the title an untitled PDF takes from
+	// its filename.
 	PreCommit(bib *Bib) error
 
 	// OnIngested fires after a book is ingested, under the per-book lock.
@@ -147,24 +150,39 @@ func (s *hookSet) preParse(srcPath string, tempDir string) (string, error) {
 	return currentPath, nil
 }
 
-// preCommit calls PreCommit in registration order on a copy of parsed and
-// stops on the first error. It writes what the hooks changed into the file at
-// path through f and returns the record read back from the file, so the index holds
-// what a rebuild would derive.
-func (s *hookSet) preCommit(f formats.Format, path string, parsed *Bib) (*Bib, error) {
+// preCommit calls PreCommit in registration order on a copy of parsed, titled
+// title if untitled, and stops on the first error. It writes what changed into
+// the file at path through f and returns the record read back from the file,
+// so the index holds what a rebuild would derive.
+func (s *hookSet) preCommit(f formats.Format, path string, parsed *Bib, title string) (*Bib, error) {
 	amended := cloneBib(*parsed)
+	if title != "" && untitled(f.Format(), amended.Title) {
+		amended.Title = title
+	}
+
 	for _, h := range s.snapshot() {
 		if err := h.PreCommit(&amended); err != nil {
-			return nil, err
+			return nil, fmt.Errorf("pre-commit hook: %w", err)
 		}
 	}
 
 	e, err := bibEdits(*parsed, amended)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("pre-commit hook: %w", err)
 	}
 
-	return f.Rewrite(path, &book.Book{Bib: *parsed}, e)
+	bib, err := f.Rewrite(path, &book.Book{Bib: *parsed}, e)
+	if err != nil {
+		return nil, fmt.Errorf("writing metadata into the file: %w", err)
+	}
+
+	return bib, nil
+}
+
+// untitled counts the "Untitled" that PDF producers such as cairo write. Taken
+// as a title, it makes every such PDF a duplicate of the first.
+func untitled(f book.Format, title string) bool {
+	return title == "" || f == book.FormatPDF && strings.EqualFold(title, "untitled")
 }
 
 // cloneBib copies every slice, map and pointer, so a hook editing in place
@@ -184,7 +202,7 @@ func cloneBib(b book.Bib) book.Bib {
 }
 
 // bibEdits returns the Edits that turn from into to. A change to a field the
-// epub cannot be written through fails, since indexing it would hold a value
+// file cannot be written through fails, since indexing it would hold a value
 // the next rebuild drops.
 func bibEdits(from, to book.Bib) (book.Edits, error) {
 	for _, f := range []struct {
@@ -197,7 +215,7 @@ func bibEdits(from, to book.Bib) (book.Edits, error) {
 		{"cover size", from.CoverSize == to.CoverSize},
 	} {
 		if !f.same {
-			return book.Edits{}, fmt.Errorf("%s cannot be written to the epub", f.name)
+			return book.Edits{}, fmt.Errorf("%s cannot be written to the file", f.name)
 		}
 	}
 

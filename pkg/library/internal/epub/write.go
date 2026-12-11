@@ -3,6 +3,7 @@ package epub
 import (
 	"github.com/ramblingenzyme/ebookfs/internal/book"
 	epubfile "github.com/ramblingenzyme/ebookfs/pkg/epub"
+	"github.com/ramblingenzyme/ebookfs/pkg/library/internal/formats"
 )
 
 // Rewrite applies e to the epub at epubPath and returns the book's metadata
@@ -65,26 +66,26 @@ func edit(f *epubfile.Book, e book.Edits) error {
 }
 
 func apply(f *epubfile.Book, e book.Edits) {
-	for _, field := range []struct {
-		changed bool
-		set     func()
-	}{
-		// Title runs before SortTitle, since a new title clears the sort title
-		// that a SortTitle edit then sets.
-		{e.Title != nil && *e.Title != f.Title, func() { f.Title, f.SortTitle = *e.Title, "" }},
-		{e.SortTitle != nil, func() { f.SortTitle = *e.SortTitle }},
-		{e.Description != nil, func() { f.Description = *e.Description }},
-		{e.Language != nil, func() { f.Language = *e.Language }},
-		{e.Publisher != nil, func() { f.Publisher = *e.Publisher }},
-		{e.Rights != nil, func() { f.Rights = *e.Rights }},
-		{e.Authors != nil, func() { f.Authors = authors(*e.Authors) }},
-		{e.Series != nil || e.SeriesIndex != nil, func() { f.Series = series(f.Series, e) }},
-		{e.Subjects != nil, func() { f.Subjects = *e.Subjects }},
-		{e.Contributors != nil, func() { f.Contributors = contributors(*e.Contributors) }},
-	} {
-		if field.changed {
-			field.set()
-		}
+	formats.Fields{
+		Title:       &f.Title,
+		SortTitle:   &f.SortTitle,
+		Description: &f.Description,
+		Language:    &f.Language,
+		Publisher:   &f.Publisher,
+		Rights:      &f.Rights,
+		Subjects:    &f.Subjects,
+	}.Apply(e)
+
+	if e.Series != nil || e.SeriesIndex != nil {
+		f.Series = (*epubfile.Series)((*formats.Series)(f.Series).Edit(e))
+	}
+
+	if e.Authors != nil {
+		f.Authors = authors(*e.Authors)
+	}
+
+	if e.Contributors != nil {
+		f.Contributors = contributors(*e.Contributors)
 	}
 }
 
@@ -104,29 +105,4 @@ func contributors(cs []book.Contributor) []epubfile.Contributor {
 	}
 
 	return out
-}
-
-// series applies a series edit to cur, the series the file records. An edit
-// may set only the name or only the index, and the other is kept from cur. It
-// returns nil, clearing the series, when the result has no name. That includes
-// an index edit on a book in no series.
-func series(cur *epubfile.Series, e book.Edits) *epubfile.Series {
-	s := epubfile.Series{}
-	if cur != nil {
-		s = *cur
-	}
-
-	if e.Series != nil {
-		s.Name = *e.Series
-	}
-
-	if e.SeriesIndex != nil {
-		s.Index = *e.SeriesIndex
-	}
-
-	if s.Name == "" {
-		return nil
-	}
-
-	return &s
 }

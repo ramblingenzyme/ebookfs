@@ -60,13 +60,15 @@ func findFile(dir string) (name string, format book.Format, err error) {
 		return "", "", err
 	}
 
-	for _, e := range ents {
-		if e.IsDir() {
-			continue
-		}
+	for _, want := range book.Formats {
+		for _, e := range ents {
+			if e.IsDir() {
+				continue
+			}
 
-		if f, ok := book.FormatFromExtension(filepath.Ext(e.Name())); ok {
-			return e.Name(), f, nil
+			if f, ok := book.FormatFromExtension(filepath.Ext(e.Name())); ok && f == want {
+				return e.Name(), f, nil
+			}
 		}
 	}
 

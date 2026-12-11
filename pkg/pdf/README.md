@@ -60,8 +60,11 @@ exception is a dictionary whose `ModDate` is later than the packet's
 `xmp:MetadataDate` (or `xmp:ModifyDate`). That means a tool that knew only the
 dictionary edited the file last, so the dictionary wins for the fields it has.
 
+A blank value counts as none, in either place.
+
 The dictionary's `Author` is one string with no defined separator. Read
-from there, it is a single author, never split.
+from there, it is a single author, never split. Where it equals XMP's list
+joined by `; `, the list is used.
 
 ## Writing
 
@@ -84,10 +87,10 @@ The original file survives byte for byte, followed by the update. Within the
 rewritten objects:
 - the information dictionary and catalog keep every entry `Save` does not own,
   though keys are re-serialized in sorted order
-- the XMP packet keeps every byte outside the properties it replaces: unknown
-  namespaces and properties, comments, processing instructions, formatting and
-  the packet wrapper. A replaced property moves into one new
-  `rdf:Description`.
+- the XMP packet keeps everything outside the properties it replaces: unknown
+  namespaces and properties, comments, processing instructions and the packet
+  wrapper. Quoting, escapes and spacing inside tags may change. A replaced
+  property moves into one new `rdf:Description`.
 - for a single-valued field, a language alternative or array whose first item
   already matches is not rewritten, so its other languages and later items
   survive. Changing the first item replaces the whole property.
@@ -114,8 +117,10 @@ Every length in a PDF is whatever the file claims, so these bound what the
 package holds in memory or loops over:
 
 - No stream decodes past 32 MiB.
-- At most 1000 cross-reference sections are followed, and a `Prev` chain that
-  loops is an error.
+- At most 1000 cross-reference sections are followed, holding at most
+  4,194,304 entries, and a `Prev` chain that loops is an error.
+- An XMP packet holds at most 262,144 elements, nested at most 100 deep. One
+  over that counts as unparseable.
 - Arrays and dictionaries nest at most 100 deep.
 - A chain of references to references is followed at most 32 deep.
 
@@ -124,7 +129,8 @@ package holds in memory or loops over:
 Real files break the spec in common ways, and readers accept them, so this
 package does too:
 
-- a header up to 1 KiB into the file, after junk some mailers prepend
+- a header up to 1 KiB into the file, after junk some mailers prepend, with
+  offsets counted from the start of the file or from the header
 - a stream `Length` that is wrong: the data runs to the next `endstream`
 - a truncated Flate stream: whatever decoded is kept
 - cross-reference table entries 19 bytes long instead of 20

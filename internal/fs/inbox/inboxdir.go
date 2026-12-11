@@ -13,7 +13,7 @@ import (
 )
 
 type Ingester interface {
-	CreateIngest() (library.IngestHandle, error)
+	CreateIngest(filename string) (library.IngestHandle, error)
 }
 
 var newStat = vfile.NewStat

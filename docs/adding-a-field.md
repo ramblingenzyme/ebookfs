@@ -53,8 +53,10 @@ The same two reflection tests in `pkg/pdf` fail when the row is missing.
    field rejects repeats, since the index keys each entry on (book, value).
    Keep frontend rules out of it: a value a view cannot list is the view's to
    skip, not the library's to refuse.
-8. **The translation layer** (`pkg/library/internal/epub`): read it in `bib`
-   (`parse.go`), and apply it in `apply` (`write.go`). A multi-valued field is
+8. **The translation layers** (`pkg/library/internal/epub` and
+   `pkg/library/internal/pdf`): read it in `bib` (`parse.go`), and apply it in
+   `apply` (`write.go`), or in `formats.Fields` if both formats take the edit
+   alike. The PDF one refuses an edit to a field a PDF cannot hold. A multi-valued field is
    passed through `book.FirstOf` on read, so a file that repeats a value cannot
    break the index.
 9. **`ImmutableBook`** (`immutable.go`): add a getter, cloning a slice.
