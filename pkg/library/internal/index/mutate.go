@@ -2,6 +2,9 @@ package index
 
 import (
 	"database/sql"
+	"iter"
+	"maps"
+	"slices"
 	"time"
 
 	"github.com/ramblingenzyme/ebookfs/internal/book"
@@ -32,16 +35,12 @@ func toNullString(s string) sql.NullString {
 	return sql.NullString{String: s, Valid: s != ""}
 }
 
-// insertBook fails on an id conflict, and is what Rebuild uses. It skips
-// cleanupOrphans, since Rebuild empties every table first, so nothing can be
-// orphaned and sweeping per book would run three growing anti-join scans N
-// times for no effect.
+// insertBook fails on an id conflict, and is what Rebuild uses. It skips the
+// orphan sweep, since Rebuild empties every table first, so nothing can be
+// orphaned and sweeping per book would run a growing anti-join scan N times
+// for no effect.
 func (idx *Index) insertBook(q *dbsqlc.Queries, b *book.Book, mt drift.PathInfo) error {
-	if err := q.InsertBook(idx.ctx, bookParams(b, mt)); err != nil {
-		return err
-	}
-
-	return idx.putRelations(q, b)
+	return idx.writeBook(q, b, func() error { return q.InsertBook(idx.ctx, bookParams(b, mt)) })
 }
 
 // putBook inserts or replaces b; insertBook says why Rebuild uses that one.
@@ -49,20 +48,39 @@ func (idx *Index) putBook(q *dbsqlc.Queries, b *book.Book, mt drift.PathInfo) er
 	// The two generated param types are field-identical, so the row is built once
 	// and converted. A regenerate that makes them diverge fails to compile here
 	// rather than letting the two writers drift apart.
-	if err := q.UpsertBook(idx.ctx, dbsqlc.UpsertBookParams(bookParams(b, mt))); err != nil {
+	upsert := func() error { return q.UpsertBook(idx.ctx, dbsqlc.UpsertBookParams(bookParams(b, mt))) }
+	if err := idx.writeBook(q, b, upsert); err != nil {
 		return err
 	}
-
-	if err := idx.putRelations(q, b); err != nil {
-		return err
-	}
-	// Replacing a book can strand its former author/series/tag rows.
-	return idx.cleanupOrphans(q)
+	// Replacing a book can strand its former series.
+	return q.DeleteOrphanedSeries(idx.ctx)
 }
 
-// bookParams is the index row for b: every column except series_id and
-// series_index, which putRelations sets once the series row exists.
+// writeBook writes b's books row with writeRow, then the rows that hang off it.
+// The series row comes first, since the books row looks its id up by name.
+func (idx *Index) writeBook(q *dbsqlc.Queries, b *book.Book, writeRow func() error) error {
+	if b.Series != nil {
+		if err := q.InsertSeries(idx.ctx, b.Series.Name); err != nil {
+			return err
+		}
+	}
+
+	if err := writeRow(); err != nil {
+		return err
+	}
+
+	return idx.putRelations(q, b)
+}
+
+// bookParams is the index row for b. It names the series rather than giving
+// its id, which the insert looks up.
 func bookParams(b *book.Book, mt drift.PathInfo) dbsqlc.InsertBookParams {
+	var seriesName, seriesIndex sql.NullString
+	if b.Series != nil {
+		seriesName = sql.NullString{String: b.Series.Name, Valid: true}
+		seriesIndex = sql.NullString{String: b.Series.Index, Valid: true}
+	}
+
 	return dbsqlc.InsertBookParams{
 		ID:           b.Meta.ID,
 		Title:        b.Title,
@@ -71,17 +89,14 @@ func bookParams(b *book.Book, mt drift.PathInfo) dbsqlc.InsertBookParams {
 		Description:  b.Description,
 		Language:     b.Language,
 		Publisher:    b.Publisher,
-		Rights:       b.Rights,
 		FilePath:     b.Path,
 		Format:       string(b.Format),
-		CoverPath:    b.CoverPath,
 		Status:       b.Meta.Status,
 		Rating:       b.Meta.Rating,
 		DateAdded:    b.Meta.DateAdded.UTC().Format(time.RFC3339),
 		DateModified: b.Meta.DateModified.UTC().Format(time.RFC3339),
-		SeriesID:     sql.NullInt64{},
-		SeriesIndex:  sql.NullString{},
-		CoverSize:    b.CoverSize,
+		SeriesName:   seriesName,
+		SeriesIndex:  seriesIndex,
 		FileSize:     mt.Size,
 		FileMtime:    toUnixNano(mt.Mtime),
 		MetaMtime:    toUnixNano(mt.MetaMtime),
@@ -89,37 +104,14 @@ func bookParams(b *book.Book, mt drift.PathInfo) dbsqlc.InsertBookParams {
 	}
 }
 
-// putRelations writes the book's authors, tags, series, identifiers, subjects and contributors.
-// It sweeps no orphans; putBook and deleteBook, which can strand rows, call
-// cleanupOrphans themselves.
+// putRelations replaces the book's rows in every table keyed by book. It
+// sweeps no orphans; its callers decide whether one can be stranded.
 func (idx *Index) putRelations(q *dbsqlc.Queries, b *book.Book) error {
 	if err := idx.replaceAuthors(q, b.Meta.ID, b.Authors); err != nil {
 		return err
 	}
 
-	if err := idx.replaceTags(q, b.Meta.ID, b.Meta.Tags); err != nil {
-		return err
-	}
-
-	if err := idx.setSeries(q, b); err != nil {
-		return err
-	}
-
-	if err := q.DeleteBookIdentifiers(idx.ctx, b.Meta.ID); err != nil {
-		return err
-	}
-
-	for scheme, value := range b.Identifiers {
-		if err := q.InsertIdentifier(idx.ctx, dbsqlc.InsertIdentifierParams{
-			BookID: b.Meta.ID,
-			Scheme: scheme,
-			Value:  value,
-		}); err != nil {
-			return err
-		}
-	}
-
-	if err := idx.replaceSubjects(q, b.Meta.ID, b.Subjects); err != nil {
+	if err := idx.replaceIdentifiers(q, b.Meta.ID, b.Identifiers); err != nil {
 		return err
 	}
 
@@ -127,174 +119,78 @@ func (idx *Index) putRelations(q *dbsqlc.Queries, b *book.Book) error {
 		return err
 	}
 
-	return nil
+	fields, err := storedFields(b)
+	if err != nil {
+		return err
+	}
+
+	return idx.replaceFields(q, b.Meta.ID, fields)
 }
 
 func (idx *Index) replaceAuthors(q *dbsqlc.Queries, bookID int64, authors []book.Author) error {
-	return relation[book.Author]{
-		unlink: func() error { return q.DeleteBookAuthors(idx.ctx, bookID) },
-		upsert: func(a book.Author) (int64, error) {
-			// Overwrites sort_name only with a real value onto an empty one, so a
-			// missing file-as is filled in and a correction is not stomped.
-			if err := q.InsertAuthor(idx.ctx, dbsqlc.InsertAuthorParams{Name: a.Name, SortName: a.SortName}); err != nil {
-				return 0, err
-			}
-
-			row, err := q.GetAuthorByName(idx.ctx, a.Name)
-
-			return row.ID, err
-		},
-		link: func(id int64, pos int) error {
-			return q.InsertBookAuthor(idx.ctx, dbsqlc.InsertBookAuthorParams{BookID: bookID, AuthorID: id, Position: int64(pos)})
-		},
-	}.replace(authors)
+	return replaceRows(func() error { return q.DeleteBookAuthors(idx.ctx, bookID) }, slices.All(authors),
+		func(i int, a book.Author) error {
+			return q.InsertBookAuthor(idx.ctx, dbsqlc.InsertBookAuthorParams{
+				BookID: bookID, Position: int64(i), Name: a.Name, SortName: a.SortName,
+			})
+		})
 }
 
-func (idx *Index) replaceTags(q *dbsqlc.Queries, bookID int64, tags []string) error {
-	return relation[string]{
-		unlink: func() error { return q.DeleteBookTags(idx.ctx, bookID) },
-		upsert: func(tag string) (int64, error) {
-			if err := q.InsertTag(idx.ctx, tag); err != nil {
-				return 0, err
-			}
-
-			row, err := q.GetTagByName(idx.ctx, tag)
-
-			return row.ID, err
-		},
-		link: func(id int64, _ int) error {
-			return q.InsertBookTag(idx.ctx, dbsqlc.InsertBookTagParams{BookID: bookID, TagID: id})
-		},
-	}.replace(tags)
-}
-
-func (idx *Index) replaceSubjects(q *dbsqlc.Queries, bookID int64, subjects []string) error {
-	return relation[string]{
-		unlink: func() error { return q.DeleteBookSubjects(idx.ctx, bookID) },
-		upsert: func(subject string) (int64, error) {
-			if err := q.InsertSubject(idx.ctx, subject); err != nil {
-				return 0, err
-			}
-
-			row, err := q.GetSubjectByName(idx.ctx, subject)
-
-			return row.ID, err
-		},
-		link: func(id int64, _ int) error {
-			return q.InsertBookSubject(idx.ctx, dbsqlc.InsertBookSubjectParams{BookID: bookID, SubjectID: id})
-		},
-	}.replace(subjects)
+func (idx *Index) replaceIdentifiers(q *dbsqlc.Queries, bookID int64, identifiers map[string]string) error {
+	return replaceRows(func() error { return q.DeleteBookIdentifiers(idx.ctx, bookID) }, maps.All(identifiers),
+		func(scheme, value string) error {
+			return q.InsertIdentifier(idx.ctx, dbsqlc.InsertIdentifierParams{BookID: bookID, Scheme: scheme, Value: value})
+		})
 }
 
 func (idx *Index) replaceContributors(q *dbsqlc.Queries, bookID int64, contributors []book.Contributor) error {
-	return relation[book.Contributor]{
-		unlink: func() error { return q.DeleteBookContributors(idx.ctx, bookID) },
-		upsert: func(c book.Contributor) (int64, error) {
-			if err := q.InsertContributor(idx.ctx, dbsqlc.InsertContributorParams{Name: c.Name, Role: c.Role}); err != nil {
-				return 0, err
+	return replaceRows(func() error { return q.DeleteBookContributors(idx.ctx, bookID) }, slices.All(contributors),
+		func(i int, c book.Contributor) error {
+			return q.InsertBookContributor(idx.ctx, dbsqlc.InsertBookContributorParams{
+				BookID: bookID, Position: int64(i), Name: c.Name, Role: c.Role,
+			})
+		})
+}
+
+// replaceFields positions each name's values from 0.
+func (idx *Index) replaceFields(q *dbsqlc.Queries, bookID int64, fields map[string][]string) error {
+	return replaceRows(func() error { return q.DeleteBookFields(idx.ctx, bookID) }, maps.All(fields),
+		func(name string, values []string) error {
+			for i, v := range values {
+				if err := q.InsertBookField(idx.ctx, dbsqlc.InsertBookFieldParams{
+					BookID: bookID, Name: name, Position: int64(i), Value: v,
+				}); err != nil {
+					return err
+				}
 			}
 
-			row, err := q.GetContributorByNameAndRole(idx.ctx, dbsqlc.GetContributorByNameAndRoleParams{Name: c.Name, Role: c.Role})
-
-			return row.ID, err
-		},
-		link: func(id int64, pos int) error {
-			return q.InsertBookContributor(idx.ctx, dbsqlc.InsertBookContributorParams{
-				BookID: bookID, ContributorID: id, Position: int64(pos),
-			})
-		},
-	}.replace(contributors)
+			return nil
+		})
 }
 
-// relation replaces a book's links to one related table: unlink clears them,
-// then each item is upserted and linked at its position.
-type relation[T any] struct {
-	unlink func() error
-	upsert func(T) (int64, error)
-	link   func(id int64, pos int) error
-}
-
-func (r relation[T]) replace(items []T) error {
-	if err := r.unlink(); err != nil {
+// replaceRows deletes a book's rows in one table and inserts rows in their
+// place. Deleting first is what lets positions be UNIQUE: no insert can meet a
+// row it replaces.
+func replaceRows[K, V any](unlink func() error, rows iter.Seq2[K, V], insert func(K, V) error) error {
+	if err := unlink(); err != nil {
 		return err
 	}
 
-	for i, item := range items {
-		id, err := r.upsert(item)
-		if err != nil {
+	for k, v := range rows {
+		if err := insert(k, v); err != nil {
 			return err
 		}
-
-		if err := r.link(id, i); err != nil {
-			return err
-		}
-	}
-
-	return nil
-}
-
-// setSeries runs after the books row exists, since it updates that row.
-func (idx *Index) setSeries(q *dbsqlc.Queries, b *book.Book) error {
-	var (
-		seriesID    sql.NullInt64
-		seriesIndex sql.NullString
-	)
-
-	if b.Series != nil {
-		if err := q.InsertSeries(idx.ctx, b.Series.Name); err != nil {
-			return err
-		}
-
-		series, err := q.GetSeriesByName(idx.ctx, b.Series.Name)
-		if err != nil {
-			return err
-		}
-
-		seriesID = sql.NullInt64{Int64: series.ID, Valid: true}
-		seriesIndex = sql.NullString{String: b.Series.Index, Valid: true}
-	}
-
-	if err := q.UpdateBookSeries(idx.ctx, dbsqlc.UpdateBookSeriesParams{
-		SeriesID:    seriesID,
-		SeriesIndex: seriesIndex,
-		ID:          b.Meta.ID,
-	}); err != nil {
-		return err
 	}
 
 	return nil
 }
 
 func (idx *Index) deleteBook(q *dbsqlc.Queries, id int64) error {
-	// The schema cascades the book's relation rows, so only the entities no
-	// book references are left for cleanupOrphans.
+	// The schema cascades the book's own rows, so only its series can be left
+	// with no book.
 	if err := q.DeleteBook(idx.ctx, id); err != nil {
 		return err
 	}
 
-	return idx.cleanupOrphans(q)
-}
-
-func (idx *Index) cleanupOrphans(q *dbsqlc.Queries) error {
-	if err := q.DeleteOrphanedAuthors(idx.ctx); err != nil {
-		return err
-	}
-
-	if err := q.DeleteOrphanedSeries(idx.ctx); err != nil {
-		return err
-	}
-
-	if err := q.DeleteOrphanedTags(idx.ctx); err != nil {
-		return err
-	}
-
-	if err := q.DeleteOrphanedSubjects(idx.ctx); err != nil {
-		return err
-	}
-
-	if err := q.DeleteOrphanedContributors(idx.ctx); err != nil {
-		return err
-	}
-
-	return nil
+	return q.DeleteOrphanedSeries(idx.ctx)
 }

@@ -7,27 +7,41 @@
 
 -- name: InsertBook :exec
 INSERT INTO books (
-    id, title, sort_title, pubdate, description, language, publisher, rights,
-    file_path, format, cover_path, status, rating,
+    id, title, sort_title, pubdate, description, language, publisher,
+    file_path, format, status, rating,
     date_added, date_modified, series_id, series_index,
-    cover_size, file_size, file_mtime, meta_mtime, meta_size
-) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
+    file_size, file_mtime, meta_mtime, meta_size
+) VALUES (
+    sqlc.arg(id), sqlc.arg(title), sqlc.narg(sort_title), sqlc.narg(pubdate),
+    sqlc.arg(description), sqlc.arg(language), sqlc.arg(publisher),
+    sqlc.arg(file_path), sqlc.arg(format), sqlc.arg(status), sqlc.arg(rating),
+    sqlc.arg(date_added), sqlc.arg(date_modified),
+    (SELECT id FROM series WHERE name = sqlc.narg(series_name)), sqlc.narg(series_index),
+    sqlc.arg(file_size), sqlc.arg(file_mtime), sqlc.arg(meta_mtime), sqlc.arg(meta_size)
+);
 
 -- name: UpsertBook :exec
 INSERT INTO books (
-    id, title, sort_title, pubdate, description, language, publisher, rights,
-    file_path, format, cover_path, status, rating,
+    id, title, sort_title, pubdate, description, language, publisher,
+    file_path, format, status, rating,
     date_added, date_modified, series_id, series_index,
-    cover_size, file_size, file_mtime, meta_mtime, meta_size
-) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    file_size, file_mtime, meta_mtime, meta_size
+) VALUES (
+    sqlc.arg(id), sqlc.arg(title), sqlc.narg(sort_title), sqlc.narg(pubdate),
+    sqlc.arg(description), sqlc.arg(language), sqlc.arg(publisher),
+    sqlc.arg(file_path), sqlc.arg(format), sqlc.arg(status), sqlc.arg(rating),
+    sqlc.arg(date_added), sqlc.arg(date_modified),
+    (SELECT id FROM series WHERE name = sqlc.narg(series_name)), sqlc.narg(series_index),
+    sqlc.arg(file_size), sqlc.arg(file_mtime), sqlc.arg(meta_mtime), sqlc.arg(meta_size)
+)
 ON CONFLICT(id) DO UPDATE SET
     title=excluded.title, sort_title=excluded.sort_title, pubdate=excluded.pubdate,
     description=excluded.description, language=excluded.language,
-    publisher=excluded.publisher, rights=excluded.rights,
+    publisher=excluded.publisher,
     file_path=excluded.file_path, format=excluded.format,
-    cover_path=excluded.cover_path, status=excluded.status, rating=excluded.rating,
+    status=excluded.status, rating=excluded.rating,
     date_added=excluded.date_added, date_modified=excluded.date_modified,
-    cover_size=excluded.cover_size,
+    series_id=excluded.series_id, series_index=excluded.series_index,
     file_size=excluded.file_size, file_mtime=excluded.file_mtime,
     meta_mtime=excluded.meta_mtime, meta_size=excluded.meta_size;
 
@@ -36,44 +50,19 @@ DELETE FROM books WHERE id = ?;
 
 -- Author operations
 
--- name: InsertAuthor :exec
-INSERT INTO authors (name, sort_name) VALUES (?, ?)
-ON CONFLICT(name) DO UPDATE SET sort_name = excluded.sort_name
-WHERE excluded.sort_name != '' AND authors.sort_name = '';
-
--- name: GetAuthorByName :one
-SELECT * FROM authors WHERE name = ?;
-
 -- name: DeleteBookAuthors :exec
 DELETE FROM book_authors WHERE book_id = ?;
 
 -- name: InsertBookAuthor :exec
-INSERT INTO book_authors (book_id, author_id, position) VALUES (?, ?, ?);
-
--- Tag operations
-
--- name: InsertTag :exec
-INSERT OR IGNORE INTO tags (name) VALUES (?);
-
--- name: GetTagByName :one
-SELECT * FROM tags WHERE name = ?;
-
--- name: DeleteBookTags :exec
-DELETE FROM book_tags WHERE book_id = ?;
-
--- name: InsertBookTag :exec
-INSERT INTO book_tags (book_id, tag_id) VALUES (?, ?);
+INSERT INTO book_authors (book_id, position, name, sort_name) VALUES (?, ?, ?, ?);
 
 -- Series operations
 
+-- InsertSeries runs before the book's own insert, which looks the series id
+-- up by its name. A missing row reads as NULL, and the series pairing CHECK
+-- refuses that with series_index set, so a missed InsertSeries fails loudly.
 -- name: InsertSeries :exec
 INSERT OR IGNORE INTO series (name) VALUES (?);
-
--- name: GetSeriesByName :one
-SELECT * FROM series WHERE name = ?;
-
--- name: UpdateBookSeries :exec
-UPDATE books SET series_id = ?, series_index = ? WHERE id = ?;
 
 -- Identifier operations
 
@@ -83,49 +72,29 @@ DELETE FROM identifiers WHERE book_id = ?;
 -- name: InsertIdentifier :exec
 INSERT INTO identifiers (book_id, scheme, value) VALUES (?, ?, ?);
 
--- Subject operations
-
--- name: InsertSubject :exec
-INSERT OR IGNORE INTO subjects (name) VALUES (?);
-
--- name: GetSubjectByName :one
-SELECT * FROM subjects WHERE name = ?;
-
--- name: DeleteBookSubjects :exec
-DELETE FROM book_subjects WHERE book_id = ?;
-
--- name: InsertBookSubject :exec
-INSERT INTO book_subjects (book_id, subject_id) VALUES (?, ?);
-
 -- Contributor operations
-
--- name: InsertContributor :exec
-INSERT OR IGNORE INTO contributors (name, role) VALUES (?, ?);
-
--- name: GetContributorByNameAndRole :one
-SELECT * FROM contributors WHERE name = ? AND role = ?;
 
 -- name: DeleteBookContributors :exec
 DELETE FROM book_contributors WHERE book_id = ?;
 
 -- name: InsertBookContributor :exec
-INSERT INTO book_contributors (book_id, contributor_id, position) VALUES (?, ?, ?);
+INSERT INTO book_contributors (book_id, position, name, role) VALUES (?, ?, ?, ?);
+
+-- Format field operations
+
+-- name: DeleteBookFields :exec
+DELETE FROM book_fields WHERE book_id = ?;
+
+-- name: InsertBookField :exec
+INSERT INTO book_fields (book_id, name, position, value) VALUES (?, ?, ?, ?);
 
 -- Relationship loading
 
 -- name: GetAuthorsByBookIDs :many
-SELECT ba.book_id, a.id, a.name, a.sort_name
-FROM book_authors ba
-JOIN authors a ON a.id = ba.author_id
-WHERE ba.book_id IN (sqlc.slice('book_ids'))
-ORDER BY ba.book_id, ba.position;
-
--- name: GetTagsByBookIDs :many
-SELECT bt.book_id, t.name
-FROM book_tags bt
-JOIN tags t ON t.id = bt.tag_id
-WHERE bt.book_id IN (sqlc.slice('book_ids'))
-ORDER BY bt.book_id, t.name;
+SELECT book_id, name, sort_name
+FROM book_authors
+WHERE book_id IN (sqlc.slice('book_ids'))
+ORDER BY book_id, position;
 
 -- name: GetIdentifiersByBookIDs :many
 SELECT book_id, scheme, value
@@ -133,19 +102,17 @@ FROM identifiers
 WHERE book_id IN (sqlc.slice('book_ids'))
 ORDER BY book_id;
 
--- name: GetSubjectsByBookIDs :many
-SELECT bs.book_id, s.name
-FROM book_subjects bs
-JOIN subjects s ON s.id = bs.subject_id
-WHERE bs.book_id IN (sqlc.slice('book_ids'))
-ORDER BY bs.book_id, s.name;
-
 -- name: GetContributorsByBookIDs :many
-SELECT bc.book_id, c.name, c.role
-FROM book_contributors bc
-JOIN contributors c ON c.id = bc.contributor_id
-WHERE bc.book_id IN (sqlc.slice('book_ids'))
-ORDER BY bc.book_id, bc.position;
+SELECT book_id, name, role
+FROM book_contributors
+WHERE book_id IN (sqlc.slice('book_ids'))
+ORDER BY book_id, position;
+
+-- name: GetFieldsByBookIDs :many
+SELECT book_id, name, value
+FROM book_fields
+WHERE book_id IN (sqlc.slice('book_ids'))
+ORDER BY book_id, name, position;
 
 -- Duplicate detection
 
@@ -155,7 +122,7 @@ ORDER BY bc.book_id, bc.position;
 -- never enter, so the same book credited "A & B" by one source and "B & A" by
 -- another is one book. An empty slice expands to IN (NULL), never true, leaving
 -- "has no authors". COUNT(*) on book_authors is the book's distinct author
--- count: authors.name is UNIQUE and book_authors is keyed (book_id, author_id).
+-- count, since book_authors is UNIQUE on (book_id, name).
 
 -- name: BookExists :one
 SELECT EXISTS (
@@ -165,8 +132,7 @@ SELECT EXISTS (
           = CAST(sqlc.arg(author_count) AS INTEGER)
       AND NOT EXISTS (
           SELECT 1 FROM book_authors ba
-          JOIN authors a ON a.id = ba.author_id
-          WHERE ba.book_id = b.id AND a.name NOT IN (sqlc.slice('names')))
+          WHERE ba.book_id = b.id AND ba.name NOT IN (sqlc.slice('names')))
 );
 
 -- Stats operations
@@ -177,9 +143,9 @@ SELECT
     CAST(COALESCE(SUM(file_size), 0) AS INTEGER) AS total_size,
     MAX(date_added) AS last_added,
     MAX(date_modified) AS last_modified,
-    (SELECT COUNT(*) FROM authors) AS authors,
+    (SELECT COUNT(DISTINCT name) FROM book_authors) AS authors,
     (SELECT COUNT(*) FROM series) AS series,
-    (SELECT COUNT(*) FROM tags) AS tags
+    (SELECT COUNT(DISTINCT f.value) FROM book_fields f WHERE f.name = sqlc.arg(tags_field)) AS tags
 FROM books;
 
 -- Drift detection
@@ -191,20 +157,8 @@ SELECT file_path, file_size, file_mtime, meta_mtime, meta_size FROM skipped_book
 
 -- Cleanup
 
--- name: DeleteOrphanedAuthors :exec
-DELETE FROM authors WHERE id NOT IN (SELECT author_id FROM book_authors);
-
 -- name: DeleteOrphanedSeries :exec
 DELETE FROM series WHERE id NOT IN (SELECT series_id FROM books WHERE series_id IS NOT NULL);
-
--- name: DeleteOrphanedTags :exec
-DELETE FROM tags WHERE id NOT IN (SELECT tag_id FROM book_tags);
-
--- name: DeleteOrphanedSubjects :exec
-DELETE FROM subjects WHERE id NOT IN (SELECT subject_id FROM book_subjects);
-
--- name: DeleteOrphanedContributors :exec
-DELETE FROM contributors WHERE id NOT IN (SELECT contributor_id FROM book_contributors);
 
 -- Pending operations
 
@@ -238,13 +192,14 @@ INSERT INTO book_id_seq(id) VALUES(?) ON CONFLICT(id) DO NOTHING;
 -- Facet listings
 
 -- Ordered by sort_name, so "van Gogh" files under V. Collation is the
--- database's job, and no caller re-sorts.
+-- database's job, and no caller re-sorts. Books may disagree on an author's
+-- sort name, so the least non-empty one decides, whatever order books were
+-- written in; an author no book gives one sorts by name.
 -- name: ListAuthors :many
-SELECT a.name, COUNT(ba.book_id) AS book_count
-FROM authors a
-         JOIN book_authors ba ON ba.author_id = a.id
-GROUP BY a.id
-ORDER BY a.sort_name, a.name;
+SELECT name, COUNT(*) AS book_count
+FROM book_authors
+GROUP BY name
+ORDER BY COALESCE(MIN(NULLIF(sort_name, '')), name), name;
 
 -- name: ListSeries :many
 SELECT s.name, COUNT(b.id) AS book_count
@@ -254,8 +209,8 @@ GROUP BY s.id
 ORDER BY s.name;
 
 -- name: ListTags :many
-SELECT t.name, COUNT(bt.book_id) AS book_count
-FROM tags t
-         JOIN book_tags bt ON bt.tag_id = t.id
-GROUP BY t.id
-ORDER BY t.name;
+SELECT f.value AS name, COUNT(DISTINCT f.book_id) AS book_count
+FROM book_fields f
+WHERE f.name = sqlc.arg(tags_field)
+GROUP BY f.value
+ORDER BY f.value;

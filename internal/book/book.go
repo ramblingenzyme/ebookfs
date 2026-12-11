@@ -52,6 +52,9 @@ func FormatFromExtension(ext string) (Format, bool) {
 }
 
 type Author struct {
+	// TODO: remove with the next Library API change. Always 0: the index keeps
+	// authors per book, as each file states them, with no table of people to
+	// number.
 	ID       int64
 	Name     string
 	SortName string
@@ -171,6 +174,11 @@ type Book struct {
 	File
 	Bib
 	Meta Meta
+	// Fields holds values only the book's format gives meaning to, by a name
+	// the format owns; a multi-valued field keeps its values in order. It is
+	// not on Bib because Bib is public API and these are not, yet: no Format
+	// reads or writes them, so today it is always empty.
+	Fields map[string][]string
 }
 
 func NewBook(bib Bib, meta Meta, f File) *Book {

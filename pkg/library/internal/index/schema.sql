@@ -8,10 +8,8 @@ CREATE TABLE books
     description   TEXT    NOT NULL DEFAULT '',
     language      TEXT    NOT NULL DEFAULT '',
     publisher     TEXT    NOT NULL DEFAULT '',
-    rights        TEXT    NOT NULL DEFAULT '',
     file_path     TEXT    NOT NULL UNIQUE,
-    format        TEXT    NOT NULL DEFAULT 'epub',
-    cover_path    TEXT    NOT NULL DEFAULT '',
+    format        TEXT    NOT NULL,
     status        TEXT    NOT NULL DEFAULT 'unread',
     rating        REAL    NOT NULL DEFAULT 0, -- validated as 0–5 float (e.g. 4.75) in edits.Validate; rounded to 2dp on write
     date_added    TEXT    NOT NULL,
@@ -22,9 +20,6 @@ CREATE TABLE books
     -- Nothing orders by this column; the by-series view sorts on the padded
     -- entry name it builds itself.
     series_index  TEXT,
-    -- cover_size comes from the zip central directory, so it is the
-    -- parser's and only ever known for a book that parsed.
-    cover_size    INTEGER NOT NULL DEFAULT 0,
     -- Drift bookkeeping: both files' sizes and mtimes as observed by one stat
     -- per file. The file's name is compared too, via file_path above —
     -- rename preserves size and mtime, so those alone cannot see it.
@@ -43,39 +38,23 @@ CREATE TABLE books
     CHECK ((series_id IS NULL) = (series_index IS NULL))
 );
 
-CREATE TABLE authors
-(
-    id        INTEGER PRIMARY KEY AUTOINCREMENT,
-    name      TEXT NOT NULL UNIQUE,
-    sort_name TEXT NOT NULL
-);
-
+-- Authors and contributors are per book, as each file states them, with no
+-- table of people behind them: two books may give one author different sort
+-- names, and the index holds what each says rather than picking a winner.
 CREATE TABLE book_authors
 (
     book_id   INTEGER NOT NULL REFERENCES books (id) ON DELETE CASCADE,
-    author_id INTEGER NOT NULL REFERENCES authors (id),
     position  INTEGER NOT NULL,
-    PRIMARY KEY (book_id, author_id),
-    UNIQUE (book_id, position)
-);
+    name      TEXT    NOT NULL,
+    sort_name TEXT    NOT NULL DEFAULT '',
+    PRIMARY KEY (book_id, position),
+    UNIQUE (book_id, name)
+) WITHOUT ROWID;
 
 CREATE TABLE series
 (
     id   INTEGER PRIMARY KEY AUTOINCREMENT,
     name TEXT NOT NULL UNIQUE
-);
-
-CREATE TABLE tags
-(
-    id   INTEGER PRIMARY KEY AUTOINCREMENT,
-    name TEXT NOT NULL UNIQUE
-);
-
-CREATE TABLE book_tags
-(
-    book_id INTEGER NOT NULL REFERENCES books (id) ON DELETE CASCADE,
-    tag_id  INTEGER NOT NULL REFERENCES tags (id),
-    PRIMARY KEY (book_id, tag_id)
 );
 
 CREATE TABLE identifiers
@@ -87,35 +66,29 @@ CREATE TABLE identifiers
     UNIQUE (book_id, scheme)
 );
 
-CREATE TABLE subjects
-(
-    id   INTEGER PRIMARY KEY AUTOINCREMENT,
-    name TEXT NOT NULL UNIQUE
-);
-
-CREATE TABLE book_subjects
-(
-    book_id    INTEGER NOT NULL REFERENCES books (id) ON DELETE CASCADE,
-    subject_id INTEGER NOT NULL REFERENCES subjects (id),
-    PRIMARY KEY (book_id, subject_id)
-);
-
-CREATE TABLE contributors
-(
-    id   INTEGER PRIMARY KEY AUTOINCREMENT,
-    name TEXT NOT NULL,
-    role TEXT NOT NULL DEFAULT '',
-    UNIQUE (name, role)
-);
-
 CREATE TABLE book_contributors
 (
-    book_id        INTEGER NOT NULL REFERENCES books (id) ON DELETE CASCADE,
-    contributor_id INTEGER NOT NULL REFERENCES contributors (id),
-    position       INTEGER NOT NULL,
-    PRIMARY KEY (book_id, contributor_id),
-    UNIQUE (book_id, position)
-);
+    book_id  INTEGER NOT NULL REFERENCES books (id) ON DELETE CASCADE,
+    position INTEGER NOT NULL,
+    name     TEXT    NOT NULL,
+    role     TEXT    NOT NULL DEFAULT '',
+    PRIMARY KEY (book_id, position),
+    UNIQUE (book_id, name, role)
+) WITHOUT ROWID;
+
+-- Every field that is a list of plain strings or that not every format has,
+-- by name: a Bib or Meta field (fields.go names those) or one only the book's
+-- format gives meaning to. A multi-valued field is one row per value, in the
+-- order its source holds them; a name with no rows is absent. WITHOUT ROWID
+-- clusters a book's rows together on disk, so hydrating them is one range scan.
+CREATE TABLE book_fields
+(
+    book_id  INTEGER NOT NULL REFERENCES books (id) ON DELETE CASCADE,
+    name     TEXT    NOT NULL,
+    position INTEGER NOT NULL,
+    value    TEXT    NOT NULL,
+    PRIMARY KEY (book_id, name, position)
+) WITHOUT ROWID;
 
 CREATE TABLE book_id_seq
 (
@@ -150,5 +123,7 @@ CREATE INDEX idx_books_pubdate ON books (pubdate);
 CREATE INDEX idx_books_date_added ON books (date_added);
 CREATE INDEX idx_books_sort_title ON books (sort_title);
 CREATE INDEX idx_books_series_id ON books (series_id);
-CREATE INDEX idx_authors_sort ON authors (sort_name);
-CREATE INDEX idx_book_authors_aid ON book_authors (author_id);
+-- Serves the author filter and facet, which look up and group by name.
+CREATE INDEX idx_book_authors_name ON book_authors (name, sort_name);
+-- Serves the tag and subject filters and facets, which look up by value.
+CREATE INDEX idx_book_fields_value ON book_fields (name, value);

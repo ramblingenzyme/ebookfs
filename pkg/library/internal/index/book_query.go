@@ -16,11 +16,11 @@ type bookQuery struct {
 func (q *bookQuery) sql() (string, []any) {
 	qry := `
 		SELECT b.id, b.title, b.sort_title, COALESCE(b.pubdate, ''), b.description, b.language,
-			b.publisher, b.rights,
-			b.file_path, b.format, b.cover_path,
+			b.publisher,
+			b.file_path, b.format,
 			b.status, b.rating, b.date_added, b.date_modified,
 			s.id, s.name, b.series_index,
-			b.cover_size, b.file_size
+			b.file_size
 		FROM books b
 		LEFT JOIN series s ON s.id = b.series_id`
 	if len(q.where) > 0 {

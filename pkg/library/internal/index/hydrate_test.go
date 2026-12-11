@@ -1,10 +1,12 @@
 package index
 
 import (
+	"maps"
 	"slices"
 	"testing"
 
 	"github.com/ramblingenzyme/ebookfs/internal/book"
+	"github.com/ramblingenzyme/ebookfs/pkg/library/internal/drift"
 )
 
 func TestQueryBatchLoadsMultipleBooks(t *testing.T) {
@@ -101,4 +103,83 @@ func TestQueryBatchLoadsMultipleBooks(t *testing.T) {
 			t.Errorf("unexpected book id %d", b.Meta.ID)
 		}
 	}
+}
+
+// Fields are written by both Rebuild and Put, so each path is checked. Values
+// keep their order, a Put replaces the whole set, and a delete cascades. The
+// book's own fields share book_fields but come back on the book, not in
+// Fields; tags and subjects in their source order, which is not alphabetical.
+func TestFieldsRoundTrip(t *testing.T) {
+	idx := openTestIndex(t)
+
+	rebuilt := newBook(1, "Rebuilt")
+	rebuilt.Fields = map[string][]string{
+		"keywords":   {"zeta", "alpha", "mu"},
+		"page_count": {"312"},
+	}
+	rebuilt.Rights = "CC BY 4.0"
+	rebuilt.CoverPath = "OEBPS/cover.jpg"
+	rebuilt.CoverSize = 48213
+	rebuilt.Meta.Tags = []string{"to-read", "classic"}
+	rebuilt.Subjects = []string{"Science Fiction", "Robots"}
+	bare := newBook(2, "Bare")
+
+	if err := idx.Rebuild(bookPaths(rebuilt, bare), nil, 2); err != nil {
+		t.Fatalf("Rebuild: %v", err)
+	}
+
+	got := wantFields(t, idx, 1, rebuilt.Fields)
+	if got.Rights != rebuilt.Rights || got.CoverPath != rebuilt.CoverPath || got.CoverSize != rebuilt.CoverSize {
+		t.Errorf("book 1 rights, cover = %q, %q, %d; want %q, %q, %d",
+			got.Rights, got.CoverPath, got.CoverSize, rebuilt.Rights, rebuilt.CoverPath, rebuilt.CoverSize)
+	}
+
+	if !slices.Equal(got.Meta.Tags, rebuilt.Meta.Tags) || !slices.Equal(got.Subjects, rebuilt.Subjects) {
+		t.Errorf("book 1 tags, subjects = %v, %v; want %v, %v", got.Meta.Tags, got.Subjects, rebuilt.Meta.Tags, rebuilt.Subjects)
+	}
+
+	wantFields(t, idx, 2, nil)
+
+	put := newBook(1, "Rebuilt")
+	put.Fields = map[string][]string{"page_count": {"320"}}
+	storeInIndex(t, idx, put)
+
+	if got := wantFields(t, idx, 1, put.Fields); got.Rights != "" || got.CoverPath != "" || got.CoverSize != 0 {
+		t.Errorf("book 1 kept rights, cover = %q, %q, %d after a Put without them", got.Rights, got.CoverPath, got.CoverSize)
+	}
+
+	collides := newBook(1, "Rebuilt")
+	collides.Fields = map[string][]string{fieldTags: {"mine"}}
+
+	if err := mustMarkPending(t, idx).Put(collides, drift.PathInfo{}); err == nil {
+		t.Error("Put with a format field named like a book field succeeded, want error")
+	}
+
+	if err := mustMarkPending(t, idx).Delete(1); err != nil {
+		t.Fatalf("Delete: %v", err)
+	}
+
+	var n int
+	if err := idx.db.QueryRow("SELECT COUNT(*) FROM book_fields").Scan(&n); err != nil {
+		t.Fatalf("count book_fields: %v", err)
+	}
+
+	if n != 0 {
+		t.Errorf("book_fields has %d rows after delete, want 0", n)
+	}
+}
+
+func wantFields(t *testing.T, idx *Index, id int64, want map[string][]string) *book.Book {
+	t.Helper()
+
+	b, err := idx.Get(id)
+	if err != nil {
+		t.Fatalf("Get(%d): %v", id, err)
+	}
+
+	if !maps.EqualFunc(b.Fields, want, slices.Equal) {
+		t.Errorf("book %d fields = %v, want %v", id, b.Fields, want)
+	}
+
+	return b
 }

@@ -24,7 +24,7 @@ type filter interface {
 type AuthorFilter []string
 
 func (f AuthorFilter) where(bq *bookQuery) {
-	addIn(bq, "b.id IN (SELECT ba.book_id FROM book_authors ba JOIN authors a ON a.id = ba.author_id WHERE a.name IN (%s) OR a.sort_name IN (%s))", f)
+	addIn(bq, "b.id IN (SELECT book_id FROM book_authors WHERE name IN (%s) OR sort_name IN (%s))", f)
 }
 
 func (f AuthorFilter) matches(b *book.ImmutableBook) bool {
@@ -36,14 +36,10 @@ func (f AuthorFilter) matches(b *book.ImmutableBook) bool {
 // TagFilter matches an exact tag name.
 type TagFilter []string
 
-func (f TagFilter) where(bq *bookQuery) {
-	addIn(bq, "b.id IN (SELECT bt.book_id FROM book_tags bt JOIN tags t ON t.id = bt.tag_id WHERE t.name IN (%s))", f)
-}
+func (f TagFilter) where(bq *bookQuery) { addFieldIn(bq, fieldTags, f) }
 
 func (f TagFilter) matches(b *book.ImmutableBook) bool {
-	return len(f) == 0 || slices.ContainsFunc(f, func(t string) bool {
-		return slices.Contains(b.Tags(), t)
-	})
+	return len(f) == 0 || containsAny(b.Tags(), f)
 }
 
 // SeriesFilter matches an exact series name.
@@ -69,14 +65,10 @@ func (f StatusFilter) matches(b *book.ImmutableBook) bool {
 // SubjectFilter matches an exact subject name.
 type SubjectFilter []string
 
-func (f SubjectFilter) where(bq *bookQuery) {
-	addIn(bq, "b.id IN (SELECT bs.book_id FROM book_subjects bs JOIN subjects s ON s.id = bs.subject_id WHERE s.name IN (%s))", f)
-}
+func (f SubjectFilter) where(bq *bookQuery) { addFieldIn(bq, fieldSubjects, f) }
 
 func (f SubjectFilter) matches(b *book.ImmutableBook) bool {
-	return len(f) == 0 || slices.ContainsFunc(f, func(s string) bool {
-		return slices.Contains(b.Subjects(), s)
-	})
+	return len(f) == 0 || containsAny(b.Subjects(), f)
 }
 
 // PublisherFilter matches an exact publisher name.
@@ -152,6 +144,24 @@ func (f TitleFilter) matches(b *book.ImmutableBook) bool {
 	return slices.ContainsFunc(f.Terms, func(term string) bool {
 		return strings.Contains(lower, strings.ToLower(term))
 	})
+}
+
+// addFieldIn matches books holding any of vals under the book_fields name.
+func addFieldIn(bq *bookQuery, name string, vals []string) {
+	if len(vals) == 0 {
+		return
+	}
+
+	args := []any{name}
+	for _, v := range vals {
+		args = append(args, v)
+	}
+
+	bq.addCondition("b.id IN (SELECT book_id FROM book_fields WHERE name = ? AND value IN ("+placeholders(len(vals))+"))", args...)
+}
+
+func containsAny(xs, want []string) bool {
+	return slices.ContainsFunc(want, func(w string) bool { return slices.Contains(xs, w) })
 }
 
 // likeEscaper escapes LIKE's wildcards for the ESCAPE '\' clause

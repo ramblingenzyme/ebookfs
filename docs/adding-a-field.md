@@ -47,16 +47,24 @@ reflection, so they fail when any of steps 2–4 is missed.
 
 ### The index: `pkg/library/internal/index`
 
-10. **Schema** (`schema.sql`). A single-valued field is a column on `books`. A
-    multi-valued one gets its own table, a `book_<name>` join table with
-    `ON DELETE CASCADE` and a `position` column if order matters, and an
-    orphan cleanup in `cleanupOrphans`.
+10. **Schema** (`schema.sql`). Where a field goes depends on its shape:
+    - A list of plain strings (tags, subjects), or a field some format lacks
+      (rights), needs no schema. Add a row to `bookFields` (`fields.go`), and
+      it is stored in `book_fields` in its source order. A filter on it
+      selects from `book_fields` by that name.
+    - A single-valued field every format has is a column on `books`.
+    - A multi-valued field whose values have several parts, as contributors'
+      name and role do, gets a `book_<name>` table with `ON DELETE CASCADE`
+      and a `position` column.
+
+    Step 11 applies to all three, since only a rebuild fills the field in for
+    books already indexed. Steps 12 to 14 are for the last two.
 11. **Bump `schemaVersion`** (`index.go`). The next start drops the index and
     rebuilds it from disk (DECISIONS.md #2), so no migration is written.
 12. **Queries** (`queries.sql`), then regenerate with
     `cd pkg/library/internal/index && sqlc generate`.
-13. **Writes**: `bookParams` for a column, or a `replace<Name>` in
-    `putRelations` for a table. Add a new table to the `DELETE` list in
+13. **Writes**: `bookParams` for a column, or a `replace<Name>` built on
+    `replaceRows` in `putRelations` for a table. Add a new table to the `DELETE` list in
     `rebuildTx`.
 14. **Reads**: the column goes in `bookQuery.sql` and `scan.go`. A table is
     loaded in `hydrateBooks`, ordered by `position` when it has one.

@@ -70,7 +70,7 @@ func (idx *Index) Get(bookID int64) (*book.Book, error) {
 }
 
 func (idx *Index) Stats() (*Stats, error) {
-	stats, err := idx.queries.GetStats(idx.ctx)
+	stats, err := idx.queries.GetStats(idx.ctx, fieldTags)
 	if err != nil {
 		return nil, err
 	}
@@ -107,7 +107,7 @@ func (idx *Index) ListSeries() ([]Facet, error) {
 }
 
 func (idx *Index) ListTags() ([]Facet, error) {
-	rows, err := idx.queries.ListTags(idx.ctx)
+	rows, err := idx.queries.ListTags(idx.ctx, fieldTags)
 	return facets(rows, err, func(r dbsqlc.ListTagsRow) (string, int64) { return r.Name, r.BookCount })
 }
 
