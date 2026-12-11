@@ -39,7 +39,13 @@ type Doc struct {
 	// such as "/AcroForm <</SigFlags 3>>".
 	Catalog string
 	Trailer string
+	// Objects are raw objects numbered from FirstObject, for a reference in
+	// another field to name.
+	Objects []string
 }
+
+// FirstObject numbers the first of Doc.Objects.
+const FirstObject = 8
 
 // Object numbers, fixed so tests can name them.
 const (
@@ -85,10 +91,10 @@ func Bytes(doc Doc) []byte {
 			w.object(num, dicts[num])
 		}
 
-		w.table(xrefNum, trailer)
+		w.table(FirstObject+len(doc.Objects), trailer)
 	case Stream:
 		w.objStm(dicts)
-		w.xrefStream(dicts, trailer)
+		w.xrefStream(dicts, FirstObject+len(doc.Objects), trailer)
 	}
 
 	return w.Bytes()
@@ -117,6 +123,10 @@ func (doc Doc) dicts() map[int]string {
 
 		b.WriteString(">>")
 		dicts[infoNum] = b.String()
+	}
+
+	for i, o := range doc.Objects {
+		dicts[FirstObject+i] = o
 	}
 
 	return dicts
@@ -161,16 +171,16 @@ func (w *writer) objStm(dicts map[int]string) {
 }
 
 // xrefStream writes entries of W [1 2 1], PNG-Up predicted, then deflated.
-func (w *writer) xrefStream(dicts map[int]string, trailer string) {
+func (w *writer) xrefStream(dicts map[int]string, size int, trailer string) {
 	const columns = 4
 
 	start := w.Len()
 	w.offsets[xrefNum] = start
 
-	rows := make([][]byte, xrefNum+1)
+	rows := make([][]byte, size)
 	rows[0] = []byte{0, 0, 0, 0}
 
-	for num := 1; num <= xrefNum; num++ {
+	for num := 1; num < size; num++ {
 		_, compressed := dicts[num]
 		off, uncompressed := w.offsets[num]
 
@@ -199,7 +209,7 @@ func (w *writer) xrefStream(dicts map[int]string, trailer string) {
 
 	data = deflate(data)
 	fmt.Fprintf(w, "%d 0 obj\n<</Type /XRef /Size %d /W [1 2 1] /Filter /FlateDecode /DecodeParms <</Predictor 12 /Columns %d>> /Length %d %s>>\nstream\n%s\nendstream\nendobj\nstartxref\n%d\n%%%%EOF\n",
-		xrefNum, xrefNum+1, columns, len(data), trailer, data, start)
+		xrefNum, size, columns, len(data), trailer, data, start)
 }
 
 func indexIn(dicts map[int]string, num int) int {

@@ -20,7 +20,7 @@ func (t *Table) compressed(num, stmNum, index int64) (cos.Object, error) {
 		return nil, fmt.Errorf("object stream %d: %w", stmNum, err)
 	}
 
-	if index < 0 || 2*index >= int64(len(stm.header)) || stm.header[2*index] != num {
+	if index < 0 || index >= int64(len(stm.header)/2) || stm.header[2*index] != num {
 		return nil, fmt.Errorf("%w: object %d is not at index %d of object stream %d", cos.ErrMalformed, num, index, stmNum)
 	}
 
@@ -31,11 +31,31 @@ func (t *Table) compressed(num, stmNum, index int64) (cos.Object, error) {
 
 func (t *Table) objStm(num int64) (*objStm, error) {
 	if stm, ok := t.objStms[num]; ok {
+		if stm == nil {
+			return nil, fmt.Errorf("%w: object stream %d is needed to decode itself", cos.ErrMalformed, num)
+		}
+
 		return stm, nil
 	}
 
-	// §7.5.7: an object stream is never itself compressed, which also keeps a
-	// stream naming itself from recursing.
+	// nil marks the stream as being decoded. §7.5.7 forbids its Length from
+	// being in an object stream, but a file can break that and recurse.
+	t.objStms[num] = nil
+
+	stm, err := t.readObjStm(num)
+	if err != nil {
+		delete(t.objStms, num)
+
+		return nil, err
+	}
+
+	t.objStms[num] = stm
+
+	return stm, nil
+}
+
+func (t *Table) readObjStm(num int64) (*objStm, error) {
+	// §7.5.7: an object stream is never itself compressed.
 	e := t.entries[num]
 	if e.kind != 1 {
 		return nil, fmt.Errorf("%w: object stream %d is not an uncompressed object", cos.ErrMalformed, num)
@@ -51,14 +71,7 @@ func (t *Table) objStm(num int64) (*objStm, error) {
 		return nil, fmt.Errorf("%w: object %d is not an object stream", cos.ErrMalformed, num)
 	}
 
-	stm, err := t.decodeObjStm(s)
-	if err != nil {
-		return nil, err
-	}
-
-	t.objStms[num] = stm
-
-	return stm, nil
+	return t.decodeObjStm(s)
 }
 
 func (t *Table) decodeObjStm(s *cos.Stream) (*objStm, error) {

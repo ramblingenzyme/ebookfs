@@ -107,7 +107,13 @@ func (b *Book) refuseSigned() error {
 	}
 
 	form, _ := o.(cos.Dict)
-	if flags, _ := cos.Int(form["SigFlags"]); flags&1 != 0 {
+
+	sigFlags, err := b.x.Resolve(form["SigFlags"])
+	if err != nil {
+		return err
+	}
+
+	if flags, _ := cos.Int(sigFlags); flags&1 != 0 {
 		return errors.New("refusing to edit: the pdf is signed (AcroForm SigFlags) and an edit would show it as changed after signing")
 	}
 

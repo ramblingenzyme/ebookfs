@@ -11,6 +11,10 @@ import (
 // and no real file has been saved a thousand times.
 const maxSections = 1000
 
+// maxEntries bounds the entries read across all sections. A cross-reference
+// stream can claim entries of no width, so the file's size does not bound them.
+const maxEntries = 1 << 22
+
 // readSections follows the Prev chain from the newest section. An entry already
 // read is newer than the one found later, so it is kept.
 func (t *Table) readSections(off int64) error {
@@ -114,7 +118,9 @@ func (t *Table) readSubsection(s *cos.Scanner) error {
 			return err
 		}
 
-		t.add(num, e)
+		if err := t.add(num, e); err != nil {
+			return err
+		}
 	}
 
 	return nil
@@ -139,10 +145,18 @@ func readEntry(s *cos.Scanner) (entry, error) {
 	return entry{kind, v[0], v[1]}, nil
 }
 
-func (t *Table) add(num int64, e entry) {
+func (t *Table) add(num int64, e entry) error {
+	if t.added == maxEntries {
+		return fmt.Errorf("%w: more than %d cross-reference entries", cos.ErrMalformed, maxEntries)
+	}
+
+	t.added++
+
 	if _, ok := t.entries[num]; !ok {
 		t.entries[num] = e
 	}
+
+	return nil
 }
 
 // readStreamSection reads a §7.5.8 cross-reference stream.
@@ -248,7 +262,9 @@ func (t *Table) addStreamEntries(data []byte, w [3]int, index []int64) error {
 				kind = 0
 			}
 
-			t.add(num, entry{byte(kind), a, b})
+			if err := t.add(num, entry{byte(kind), a, b}); err != nil {
+				return err
+			}
 		}
 	}
 

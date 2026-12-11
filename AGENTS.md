@@ -3,7 +3,7 @@
 ## Where things live
 
 - `main.go` — entry point
-- `internal/` — app code: `atomicfs`, `book` (+ `edits`), `config`, `frontend`, `fs`, `kosync`, `opds`, `testing` (shared test helpers), `util`
+- `internal/` — app code: `atomicfs`, `book` (+ `edits`), `config`, `frontend`, `fs`, `identifier`, `kosync`, `opds`, `testing` (shared test helpers), `util`, `xml`
 - `pkg/epub/` — public EPUB parsing library (`README.md`); `internal/` holds `content`, `ncx`, `ocf`, `opf`, `xml`
 - `pkg/pdf/` — public PDF metadata library (`README.md`); `internal/` holds `cos` (objects, filters, text strings), `xref` (file structure, incremental updates), `xmp`
 - `pkg/library/` — library management (config, concurrency); `internal/` holds `drift`, `epub`, `fsutil`, `index`, `reconcile`, `store`

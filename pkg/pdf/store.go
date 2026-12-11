@@ -7,6 +7,7 @@ import (
 	"slices"
 	"strings"
 
+	internalxml "github.com/ramblingenzyme/ebookfs/internal/xml"
 	"github.com/ramblingenzyme/ebookfs/pkg/pdf/internal/cos"
 	"github.com/ramblingenzyme/ebookfs/pkg/pdf/internal/xmp"
 )
@@ -56,7 +57,9 @@ func (s dictStore) value(f field) ([]string, bool) {
 		return nil, false
 	}
 
-	return []string{cos.Text(v)}, true
+	text := filled([]string{cos.Text(v)})
+
+	return text, len(text) > 0
 }
 
 // form joins several values, since an entry holds one string. The dictionary's
@@ -98,20 +101,22 @@ func (xmpStore) keeps(field) bool { return true }
 // as its value and that qualifier.
 func (s xmpStore) value(f field) ([]string, bool) {
 	if f.qual != (xml.Name{}) {
-		items, ok := s.p.Items(f.prop)
-		if len(items) == 0 {
-			return nil, ok
+		items, _ := s.p.Items(f.prop)
+		if len(items) == 0 || len(filled([]string{items[0].Value})) == 0 {
+			return nil, false
 		}
 
-		return []string{items[0].Value, items[0].Qualifiers[f.qual]}, ok
+		return []string{items[0].Value, items[0].Qualifiers[f.qual]}, true
 	}
 
-	v, ok := s.p.Values(f.prop)
+	v, _ := s.p.Values(f.prop)
+
+	v = filled(v)
 	if f.single && len(v) > 1 {
 		v = v[:1]
 	}
 
-	return v, ok
+	return v, len(v) > 0
 }
 
 func (xmpStore) form(v []string) []string { return v }
@@ -125,7 +130,7 @@ func (s xmpStore) properties(m *Metadata) ([]xmp.Property, error) {
 		want := f.get(m)
 
 		for _, v := range want {
-			if !xmp.Representable(v) {
+			if !internalxml.Representable(v) {
 				return nil, fmt.Errorf("refusing to edit: %s %q holds a character XML 1.0 cannot represent", f.name, v)
 			}
 		}

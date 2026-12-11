@@ -25,8 +25,8 @@ func infoIsNewer(info cos.Dict, p *xmp.Packet) bool {
 	}
 
 	for _, prop := range []string{"MetadataDate", "ModifyDate"} {
-		if v, ok := p.Values(xmpNS(prop)); ok && len(v) > 0 {
-			t, err := parseXMPDate(v[0])
+		if v, _ := p.Values(xmpNS(prop)); len(filled(v)) > 0 {
+			t, err := parseXMPDate(filled(v)[0])
 
 			return err == nil && infoTime.After(t)
 		}

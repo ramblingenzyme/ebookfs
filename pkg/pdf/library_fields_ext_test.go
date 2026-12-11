@@ -72,6 +72,7 @@ func TestIdentifiers(t *testing.T) {
 <xmp:Identifier ` + idqNS + `><rdf:Bag>
   <rdf:li rdf:parseType="Resource"><xmpidq:Scheme>ISBN</xmpidq:Scheme><rdf:value>urn:isbn:9780552124751</rdf:value></rdf:li>
   <rdf:li><rdf:Description xmpidq:Scheme="calibre"><rdf:value>1234</rdf:value></rdf:Description></rdf:li>
+  <rdf:li rdf:parseType="Resource"><xmpidq:Scheme>URN</xmpidq:Scheme><rdf:value>urn:issn:1234-5678</rdf:value></rdf:li>
   <rdf:li>urn:uuid:0d3b7c1e-1111-2222-3333-444455556666</rdf:li>
   <rdf:li>first unschemed</rdf:li>
 </rdf:Bag></xmp:Identifier>
@@ -82,6 +83,7 @@ func TestIdentifiers(t *testing.T) {
 	want := map[string]string{
 		"isbn":      "9780552124751",
 		"calibre":   "1234",
+		"issn":      "1234-5678",
 		"uuid":      "0d3b7c1e-1111-2222-3333-444455556666",
 		"unknown":   "first unschemed",
 		"unknown-2": "second unschemed",

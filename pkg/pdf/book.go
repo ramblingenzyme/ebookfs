@@ -109,13 +109,14 @@ func (b *Book) CreationDate() string {
 // which publishers write. It is "" if the file has neither. The information
 // dictionary has no publication date; CreationDate is when the file was made.
 func (b *Book) Pubdate() string {
-	if v, _ := b.src.packet.p.Values(dc("date")); len(v) > 0 {
-		return v[0]
+	props := []xml.Name{dc("date")}
+	for _, ns := range xmp.NSPRISM {
+		props = append(props, xml.Name{Space: ns, Local: "publicationDate"})
 	}
 
-	for _, ns := range xmp.NSPRISM {
-		if v, _ := b.src.packet.p.Values(xml.Name{Space: ns, Local: "publicationDate"}); len(v) > 0 {
-			return v[0]
+	for _, prop := range props {
+		if v, _ := b.src.packet.p.Values(prop); len(filled(v)) > 0 {
+			return filled(v)[0]
 		}
 	}
 
