@@ -19,9 +19,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **Tags and subjects keep their order.** A book's tags come back in the order its `meta.toml` lists them, and its subjects in the order its file does, rather than alphabetically. Editing a book no longer re-sorts the tags in its `meta.toml`. The library-wide tag listing is still alphabetical.
+
+- **Each book keeps its own author sort names.** A book reports the file-as its own file gives each author. Before, every book showed the first sort name the index had seen for that author, so editing one book's `authors` file could write another book's sort name into it. The authors listing sorts each author by the alphabetically first of their sort names, and an author no book gives a sort name by their name, where before they were listed first.
+
 - **`EpubReader` is now `Reader`.** `Library.Content` and the hooks' `openFile` return it, and it has no `OPF()` method. `Book.EpubPath()` and `Book.EpubSize()` are now `Path()` and `Size()`. Match a reader's errors against `library.ErrClosed` and `library.ErrNoCover`, not the `pkg/epub` values.
 
 ### Removed
+
+- **`Author.ID`.** Authors are stored per book, as each book's file names them, so there is no author record to number. Identify an author by `Name`.
 
 - **`library.ErrNotEpub`, `ErrContainer`, `ErrNoRootfile` and `ErrRootfileMissing`.** Ingest reports `ErrUnknownFormat` for an unrecognized file and `ErrInvalidBook` for a broken epub.
 
