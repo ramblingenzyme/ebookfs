@@ -8,12 +8,6 @@ import (
 	"database/sql"
 )
 
-type Author struct {
-	ID       int64
-	Name     string
-	SortName string
-}
-
 type Book struct {
 	ID           int64
 	Title        string
@@ -22,17 +16,14 @@ type Book struct {
 	Description  string
 	Language     string
 	Publisher    string
-	Rights       string
 	FilePath     string
 	Format       string
-	CoverPath    string
 	Status       string
 	Rating       float64
 	DateAdded    string
 	DateModified string
 	SeriesID     sql.NullInt64
 	SeriesIndex  sql.NullString
-	CoverSize    int64
 	FileSize     int64
 	FileMtime    int64
 	MetaMtime    int64
@@ -41,34 +32,27 @@ type Book struct {
 
 type BookAuthor struct {
 	BookID   int64
-	AuthorID int64
 	Position int64
+	Name     string
+	SortName string
 }
 
 type BookContributor struct {
-	BookID        int64
-	ContributorID int64
-	Position      int64
+	BookID   int64
+	Position int64
+	Name     string
+	Role     string
+}
+
+type BookField struct {
+	BookID   int64
+	Name     string
+	Position int64
+	Value    string
 }
 
 type BookIDSeq struct {
 	ID int64
-}
-
-type BookSubject struct {
-	BookID    int64
-	SubjectID int64
-}
-
-type BookTag struct {
-	BookID int64
-	TagID  int64
-}
-
-type Contributor struct {
-	ID   int64
-	Name string
-	Role string
 }
 
 type Identifier struct {
@@ -93,14 +77,4 @@ type SkippedBook struct {
 	FileMtime int64
 	MetaMtime int64
 	MetaSize  int64
-}
-
-type Subject struct {
-	ID   int64
-	Name string
-}
-
-type Tag struct {
-	ID   int64
-	Name string
 }

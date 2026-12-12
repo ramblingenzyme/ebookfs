@@ -9,14 +9,14 @@ import (
 )
 
 type bookRow struct {
-	id, coverSize, fileSize                                                                       int64
-	title, pubdate, description, language, publisher, rights, filePath, format, coverPath, status string
-	rating                                                                                        float64
-	dateAdded, dateModified                                                                       string
-	sortTitle                                                                                     sql.NullString
-	seriesID                                                                                      sql.NullInt64
-	seriesName                                                                                    sql.NullString
-	seriesIndex                                                                                   sql.NullString
+	id, fileSize                                                               int64
+	title, pubdate, description, language, publisher, filePath, format, status string
+	rating                                                                     float64
+	dateAdded, dateModified                                                    string
+	sortTitle                                                                  sql.NullString
+	seriesID                                                                   sql.NullInt64
+	seriesName                                                                 sql.NullString
+	seriesIndex                                                                sql.NullString
 }
 
 func (r *bookRow) toBook() *book.Book {
@@ -35,9 +35,6 @@ func (r *bookRow) toBook() *book.Book {
 			Description: r.description,
 			Language:    r.language,
 			Publisher:   r.publisher,
-			Rights:      r.rights,
-			CoverPath:   r.coverPath,
-			CoverSize:   r.coverSize,
 		},
 		File: book.File{
 			Path:   r.filePath,
@@ -78,11 +75,11 @@ func scanBookRows(rows *sql.Rows) ([]*book.Book, error) {
 		var r bookRow
 		if err := rows.Scan(
 			&r.id, &r.title, &r.sortTitle, &r.pubdate, &r.description, &r.language,
-			&r.publisher, &r.rights,
-			&r.filePath, &r.format, &r.coverPath,
+			&r.publisher,
+			&r.filePath, &r.format,
 			&r.status, &r.rating, &r.dateAdded, &r.dateModified,
 			&r.seriesID, &r.seriesName, &r.seriesIndex,
-			&r.coverSize, &r.fileSize,
+			&r.fileSize,
 		); err != nil {
 			return nil, err
 		}

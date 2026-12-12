@@ -111,9 +111,7 @@ func TestFacetListings(t *testing.T) {
 	storeInIndex(t, idx, b2)
 
 	for _, stmt := range []string{
-		"INSERT INTO authors (name, sort_name) VALUES ('Nobody', 'Nobody')",
 		"INSERT INTO series (name) VALUES ('Lost')",
-		"INSERT INTO tags (name) VALUES ('orphan')",
 	} {
 		if _, err := idx.db.Exec(stmt); err != nil {
 			t.Fatalf("%s: %v", stmt, err)
@@ -138,5 +136,40 @@ func TestFacetListings(t *testing.T) {
 		if !slices.Equal(got, tt.want) {
 			t.Errorf("%s = %v, want %v", tt.name, got, tt.want)
 		}
+	}
+}
+
+// Two books may file one author differently. Each keeps its own sort name, and
+// the facet lists the author once, sorted by the least of them whichever book
+// was written first.
+func TestAuthorSortNamesArePerBook(t *testing.T) {
+	idx := openTestIndex(t)
+
+	first := makeAuthoredBook(1, "First", book.Author{Name: "Terry Pratchett", SortName: "Pratchett, Terry"})
+	second := makeAuthoredBook(2, "Second", book.Author{Name: "Terry Pratchett", SortName: "Discworld, Terry"})
+	other := makeAuthoredBook(3, "Third", book.Author{Name: "Neil Gaiman", SortName: "Gaiman, Neil"})
+
+	for _, b := range []*book.Book{first, second, other} {
+		storeInIndex(t, idx, b)
+	}
+
+	for _, want := range []*book.Book{first, second} {
+		got, err := idx.Get(want.Meta.ID)
+		if err != nil {
+			t.Fatalf("Get(%d): %v", want.Meta.ID, err)
+		}
+
+		if !slices.Equal(got.Authors, want.Authors) {
+			t.Errorf("book %d authors = %v, want %v", want.Meta.ID, got.Authors, want.Authors)
+		}
+	}
+
+	got, err := idx.ListAuthors()
+	if err != nil {
+		t.Fatalf("ListAuthors: %v", err)
+	}
+
+	if want := []Facet{{"Terry Pratchett", 2}, {"Neil Gaiman", 1}}; !slices.Equal(got, want) {
+		t.Errorf("ListAuthors = %v, want %v (Discworld sorts before Gaiman)", got, want)
 	}
 }

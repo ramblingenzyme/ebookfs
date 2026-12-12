@@ -2,7 +2,7 @@
 // failures are injected and every path that should surface them is driven in
 // one table each: a closed database (NextID, MarkPending, Put, Delete, Rebuild,
 // NeedsReindex, dropAllTables) and a rolled-back transaction (insertBook,
-// putBook, putRelations and its five writers, deleteBook, cleanupOrphans).
+// putBook, writeBook, putRelations and its four writers, deleteBook).
 //
 // The rule is that no write path swallows a database error.
 
@@ -87,20 +87,20 @@ func TestRolledBackTxSurfacesErrors(t *testing.T) {
 		{"replaceAuthors", func(idx *Index, q *dbsqlc.Queries) error {
 			return idx.replaceAuthors(q, 1, []book.Author{{Name: "Alice", SortName: "Alice"}})
 		}},
-		{"replaceTags", func(idx *Index, q *dbsqlc.Queries) error {
-			return idx.replaceTags(q, 1, []string{"sci-fi"})
+		{"replaceFields", func(idx *Index, q *dbsqlc.Queries) error {
+			return idx.replaceFields(q, 1, map[string][]string{fieldTags: {"sci-fi"}})
 		}},
-		{"replaceSubjects", func(idx *Index, q *dbsqlc.Queries) error {
-			return idx.replaceSubjects(q, 1, []string{"Fiction"})
+		{"replaceIdentifiers", func(idx *Index, q *dbsqlc.Queries) error {
+			return idx.replaceIdentifiers(q, 1, map[string]string{"isbn": "1"})
 		}},
 		{"replaceContributors", func(idx *Index, q *dbsqlc.Queries) error {
 			return idx.replaceContributors(q, 1, []book.Contributor{{Name: "Ed", Role: "edt"}})
 		}},
-		{"setSeries", func(idx *Index, q *dbsqlc.Queries) error {
+		{"writeBook with a series", func(idx *Index, q *dbsqlc.Queries) error {
 			b := newBook(1, "Test")
 			b.Series = &book.SeriesRef{Name: "S", Index: "1"}
 
-			return idx.setSeries(q, b)
+			return idx.writeBook(q, b, func() error { return nil })
 		}},
 		{"putBook", func(idx *Index, q *dbsqlc.Queries) error {
 			return idx.putBook(q, newBook(1, "Test"), drift.PathInfo{})
@@ -110,9 +110,6 @@ func TestRolledBackTxSurfacesErrors(t *testing.T) {
 		}},
 		{"deleteBook", func(idx *Index, q *dbsqlc.Queries) error {
 			return idx.deleteBook(q, 1)
-		}},
-		{"cleanupOrphans", func(idx *Index, q *dbsqlc.Queries) error {
-			return idx.cleanupOrphans(q)
 		}},
 	}
 	for _, tc := range tests {

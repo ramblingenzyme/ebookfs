@@ -20,17 +20,7 @@ func (idx *Index) hydrateBooks(books []*book.Book) error {
 		return err
 	}
 
-	tags, err := idx.loadTags(ids)
-	if err != nil {
-		return err
-	}
-
 	identifiers, err := idx.loadIdentifiers(ids)
-	if err != nil {
-		return err
-	}
-
-	subjects, err := idx.loadSubjects(ids)
 	if err != nil {
 		return err
 	}
@@ -40,9 +30,13 @@ func (idx *Index) hydrateBooks(books []*book.Book) error {
 		return err
 	}
 
+	fields, err := idx.loadFields(ids)
+	if err != nil {
+		return err
+	}
+
 	for _, b := range books {
 		b.Authors = orEmpty(authors[b.Meta.ID])
-		b.Meta.Tags = orEmpty(tags[b.Meta.ID])
 
 		if m := identifiers[b.Meta.ID]; m != nil {
 			b.Identifiers = m
@@ -50,8 +44,8 @@ func (idx *Index) hydrateBooks(books []*book.Book) error {
 			b.Identifiers = make(map[string]string)
 		}
 
-		b.Subjects = orEmpty(subjects[b.Meta.ID])
 		b.Contributors = orEmpty(contributors[b.Meta.ID])
+		takeBookFields(b, fields[b.Meta.ID])
 	}
 
 	return nil
@@ -61,14 +55,8 @@ func (idx *Index) loadAuthors(ids []int64) (map[int64][]book.Author, error) {
 	rows, err := idx.queries.GetAuthorsByBookIDs(idx.ctx, ids)
 
 	return byBook(rows, err, func(r dbsqlc.GetAuthorsByBookIDsRow) (int64, book.Author) {
-		return r.BookID, book.Author{ID: r.ID, Name: r.Name, SortName: r.SortName}
+		return r.BookID, book.Author{Name: r.Name, SortName: r.SortName}
 	})
-}
-
-func (idx *Index) loadTags(ids []int64) (map[int64][]string, error) {
-	rows, err := idx.queries.GetTagsByBookIDs(idx.ctx, ids)
-
-	return byBook(rows, err, func(r dbsqlc.GetTagsByBookIDsRow) (int64, string) { return r.BookID, r.Name })
 }
 
 func (idx *Index) loadIdentifiers(ids []int64) (map[int64]map[string]string, error) {
@@ -91,18 +79,32 @@ func (idx *Index) loadIdentifiers(ids []int64) (map[int64]map[string]string, err
 	return out, nil
 }
 
-func (idx *Index) loadSubjects(ids []int64) (map[int64][]string, error) {
-	rows, err := idx.queries.GetSubjectsByBookIDs(idx.ctx, ids)
-
-	return byBook(rows, err, func(r dbsqlc.GetSubjectsByBookIDsRow) (int64, string) { return r.BookID, r.Name })
-}
-
 func (idx *Index) loadContributors(ids []int64) (map[int64][]book.Contributor, error) {
 	rows, err := idx.queries.GetContributorsByBookIDs(idx.ctx, ids)
 
 	return byBook(rows, err, func(r dbsqlc.GetContributorsByBookIDsRow) (int64, book.Contributor) {
 		return r.BookID, book.Contributor{Name: r.Name, Role: r.Role}
 	})
+}
+
+func (idx *Index) loadFields(ids []int64) (map[int64]map[string][]string, error) {
+	rows, err := idx.queries.GetFieldsByBookIDs(idx.ctx, ids)
+	if err != nil {
+		return nil, err
+	}
+
+	out := make(map[int64]map[string][]string)
+	for _, row := range rows {
+		m := out[row.BookID]
+		if m == nil {
+			m = make(map[string][]string)
+			out[row.BookID] = m
+		}
+
+		m[row.Name] = append(m[row.Name], row.Value)
+	}
+
+	return out, nil
 }
 
 // byBook groups rows by book id, keeping their SQL order within each book. The

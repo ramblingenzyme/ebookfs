@@ -21,8 +21,7 @@ SELECT EXISTS (
           = CAST(?2 AS INTEGER)
       AND NOT EXISTS (
           SELECT 1 FROM book_authors ba
-          JOIN authors a ON a.id = ba.author_id
-          WHERE ba.book_id = b.id AND a.name NOT IN (/*SLICE:names*/?))
+          WHERE ba.book_id = b.id AND ba.name NOT IN (/*SLICE:names*/?))
 )
 `
 
@@ -39,7 +38,7 @@ type BookExistsParams struct {
 // never enter, so the same book credited "A & B" by one source and "B & A" by
 // another is one book. An empty slice expands to IN (NULL), never true, leaving
 // "has no authors". COUNT(*) on book_authors is the book's distinct author
-// count: authors.name is UNIQUE and book_authors is keyed (book_id, author_id).
+// count, since book_authors is UNIQUE on (book_id, name).
 func (q *Queries) BookExists(ctx context.Context, arg BookExistsParams) (bool, error) {
 	query := bookExists
 	var queryParams []interface{}
@@ -89,20 +88,35 @@ func (q *Queries) DeleteBook(ctx context.Context, id int64) error {
 }
 
 const deleteBookAuthors = `-- name: DeleteBookAuthors :exec
+
 DELETE FROM book_authors WHERE book_id = ?
 `
 
+// Author operations
 func (q *Queries) DeleteBookAuthors(ctx context.Context, bookID int64) error {
 	_, err := q.db.ExecContext(ctx, deleteBookAuthors, bookID)
 	return err
 }
 
 const deleteBookContributors = `-- name: DeleteBookContributors :exec
+
 DELETE FROM book_contributors WHERE book_id = ?
 `
 
+// Contributor operations
 func (q *Queries) DeleteBookContributors(ctx context.Context, bookID int64) error {
 	_, err := q.db.ExecContext(ctx, deleteBookContributors, bookID)
+	return err
+}
+
+const deleteBookFields = `-- name: DeleteBookFields :exec
+
+DELETE FROM book_fields WHERE book_id = ?
+`
+
+// Format field operations
+func (q *Queries) DeleteBookFields(ctx context.Context, bookID int64) error {
+	_, err := q.db.ExecContext(ctx, deleteBookFields, bookID)
 	return err
 }
 
@@ -117,68 +131,14 @@ func (q *Queries) DeleteBookIdentifiers(ctx context.Context, bookID int64) error
 	return err
 }
 
-const deleteBookSubjects = `-- name: DeleteBookSubjects :exec
-DELETE FROM book_subjects WHERE book_id = ?
-`
-
-func (q *Queries) DeleteBookSubjects(ctx context.Context, bookID int64) error {
-	_, err := q.db.ExecContext(ctx, deleteBookSubjects, bookID)
-	return err
-}
-
-const deleteBookTags = `-- name: DeleteBookTags :exec
-DELETE FROM book_tags WHERE book_id = ?
-`
-
-func (q *Queries) DeleteBookTags(ctx context.Context, bookID int64) error {
-	_, err := q.db.ExecContext(ctx, deleteBookTags, bookID)
-	return err
-}
-
-const deleteOrphanedAuthors = `-- name: DeleteOrphanedAuthors :exec
-
-DELETE FROM authors WHERE id NOT IN (SELECT author_id FROM book_authors)
-`
-
-// Cleanup
-func (q *Queries) DeleteOrphanedAuthors(ctx context.Context) error {
-	_, err := q.db.ExecContext(ctx, deleteOrphanedAuthors)
-	return err
-}
-
-const deleteOrphanedContributors = `-- name: DeleteOrphanedContributors :exec
-DELETE FROM contributors WHERE id NOT IN (SELECT contributor_id FROM book_contributors)
-`
-
-func (q *Queries) DeleteOrphanedContributors(ctx context.Context) error {
-	_, err := q.db.ExecContext(ctx, deleteOrphanedContributors)
-	return err
-}
-
 const deleteOrphanedSeries = `-- name: DeleteOrphanedSeries :exec
+
 DELETE FROM series WHERE id NOT IN (SELECT series_id FROM books WHERE series_id IS NOT NULL)
 `
 
+// Cleanup
 func (q *Queries) DeleteOrphanedSeries(ctx context.Context) error {
 	_, err := q.db.ExecContext(ctx, deleteOrphanedSeries)
-	return err
-}
-
-const deleteOrphanedSubjects = `-- name: DeleteOrphanedSubjects :exec
-DELETE FROM subjects WHERE id NOT IN (SELECT subject_id FROM book_subjects)
-`
-
-func (q *Queries) DeleteOrphanedSubjects(ctx context.Context) error {
-	_, err := q.db.ExecContext(ctx, deleteOrphanedSubjects)
-	return err
-}
-
-const deleteOrphanedTags = `-- name: DeleteOrphanedTags :exec
-DELETE FROM tags WHERE id NOT IN (SELECT tag_id FROM book_tags)
-`
-
-func (q *Queries) DeleteOrphanedTags(ctx context.Context) error {
-	_, err := q.db.ExecContext(ctx, deleteOrphanedTags)
 	return err
 }
 
@@ -236,29 +196,16 @@ func (q *Queries) GetAllPathInfo(ctx context.Context) ([]GetAllPathInfoRow, erro
 	return items, nil
 }
 
-const getAuthorByName = `-- name: GetAuthorByName :one
-SELECT id, name, sort_name FROM authors WHERE name = ?
-`
-
-func (q *Queries) GetAuthorByName(ctx context.Context, name string) (Author, error) {
-	row := q.db.QueryRowContext(ctx, getAuthorByName, name)
-	var i Author
-	err := row.Scan(&i.ID, &i.Name, &i.SortName)
-	return i, err
-}
-
 const getAuthorsByBookIDs = `-- name: GetAuthorsByBookIDs :many
 
-SELECT ba.book_id, a.id, a.name, a.sort_name
-FROM book_authors ba
-JOIN authors a ON a.id = ba.author_id
-WHERE ba.book_id IN (/*SLICE:book_ids*/?)
-ORDER BY ba.book_id, ba.position
+SELECT book_id, name, sort_name
+FROM book_authors
+WHERE book_id IN (/*SLICE:book_ids*/?)
+ORDER BY book_id, position
 `
 
 type GetAuthorsByBookIDsRow struct {
 	BookID   int64
-	ID       int64
 	Name     string
 	SortName string
 }
@@ -283,12 +230,7 @@ func (q *Queries) GetAuthorsByBookIDs(ctx context.Context, bookIds []int64) ([]G
 	var items []GetAuthorsByBookIDsRow
 	for rows.Next() {
 		var i GetAuthorsByBookIDsRow
-		if err := rows.Scan(
-			&i.BookID,
-			&i.ID,
-			&i.Name,
-			&i.SortName,
-		); err != nil {
+		if err := rows.Scan(&i.BookID, &i.Name, &i.SortName); err != nil {
 			return nil, err
 		}
 		items = append(items, i)
@@ -302,28 +244,11 @@ func (q *Queries) GetAuthorsByBookIDs(ctx context.Context, bookIds []int64) ([]G
 	return items, nil
 }
 
-const getContributorByNameAndRole = `-- name: GetContributorByNameAndRole :one
-SELECT id, name, role FROM contributors WHERE name = ? AND role = ?
-`
-
-type GetContributorByNameAndRoleParams struct {
-	Name string
-	Role string
-}
-
-func (q *Queries) GetContributorByNameAndRole(ctx context.Context, arg GetContributorByNameAndRoleParams) (Contributor, error) {
-	row := q.db.QueryRowContext(ctx, getContributorByNameAndRole, arg.Name, arg.Role)
-	var i Contributor
-	err := row.Scan(&i.ID, &i.Name, &i.Role)
-	return i, err
-}
-
 const getContributorsByBookIDs = `-- name: GetContributorsByBookIDs :many
-SELECT bc.book_id, c.name, c.role
-FROM book_contributors bc
-JOIN contributors c ON c.id = bc.contributor_id
-WHERE bc.book_id IN (/*SLICE:book_ids*/?)
-ORDER BY bc.book_id, bc.position
+SELECT book_id, name, role
+FROM book_contributors
+WHERE book_id IN (/*SLICE:book_ids*/?)
+ORDER BY book_id, position
 `
 
 type GetContributorsByBookIDsRow struct {
@@ -352,6 +277,52 @@ func (q *Queries) GetContributorsByBookIDs(ctx context.Context, bookIds []int64)
 	for rows.Next() {
 		var i GetContributorsByBookIDsRow
 		if err := rows.Scan(&i.BookID, &i.Name, &i.Role); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const getFieldsByBookIDs = `-- name: GetFieldsByBookIDs :many
+SELECT book_id, name, value
+FROM book_fields
+WHERE book_id IN (/*SLICE:book_ids*/?)
+ORDER BY book_id, name, position
+`
+
+type GetFieldsByBookIDsRow struct {
+	BookID int64
+	Name   string
+	Value  string
+}
+
+func (q *Queries) GetFieldsByBookIDs(ctx context.Context, bookIds []int64) ([]GetFieldsByBookIDsRow, error) {
+	query := getFieldsByBookIDs
+	var queryParams []interface{}
+	if len(bookIds) > 0 {
+		for _, v := range bookIds {
+			queryParams = append(queryParams, v)
+		}
+		query = strings.Replace(query, "/*SLICE:book_ids*/?", strings.Repeat(",?", len(bookIds))[1:], 1)
+	} else {
+		query = strings.Replace(query, "/*SLICE:book_ids*/?", "NULL", 1)
+	}
+	rows, err := q.db.QueryContext(ctx, query, queryParams...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []GetFieldsByBookIDsRow
+	for rows.Next() {
+		var i GetFieldsByBookIDsRow
+		if err := rows.Scan(&i.BookID, &i.Name, &i.Value); err != nil {
 			return nil, err
 		}
 		items = append(items, i)
@@ -411,17 +382,6 @@ func (q *Queries) GetIdentifiersByBookIDs(ctx context.Context, bookIds []int64) 
 	return items, nil
 }
 
-const getSeriesByName = `-- name: GetSeriesByName :one
-SELECT id, name FROM series WHERE name = ?
-`
-
-func (q *Queries) GetSeriesByName(ctx context.Context, name string) (Series, error) {
-	row := q.db.QueryRowContext(ctx, getSeriesByName, name)
-	var i Series
-	err := row.Scan(&i.ID, &i.Name)
-	return i, err
-}
-
 const getStats = `-- name: GetStats :one
 
 SELECT
@@ -429,9 +389,9 @@ SELECT
     CAST(COALESCE(SUM(file_size), 0) AS INTEGER) AS total_size,
     MAX(date_added) AS last_added,
     MAX(date_modified) AS last_modified,
-    (SELECT COUNT(*) FROM authors) AS authors,
+    (SELECT COUNT(DISTINCT name) FROM book_authors) AS authors,
     (SELECT COUNT(*) FROM series) AS series,
-    (SELECT COUNT(*) FROM tags) AS tags
+    (SELECT COUNT(DISTINCT f.value) FROM book_fields f WHERE f.name = ?1) AS tags
 FROM books
 `
 
@@ -446,8 +406,8 @@ type GetStatsRow struct {
 }
 
 // Stats operations
-func (q *Queries) GetStats(ctx context.Context) (GetStatsRow, error) {
-	row := q.db.QueryRowContext(ctx, getStats)
+func (q *Queries) GetStats(ctx context.Context, tagsField string) (GetStatsRow, error) {
+	row := q.db.QueryRowContext(ctx, getStats, tagsField)
 	var i GetStatsRow
 	err := row.Scan(
 		&i.Books,
@@ -461,147 +421,22 @@ func (q *Queries) GetStats(ctx context.Context) (GetStatsRow, error) {
 	return i, err
 }
 
-const getSubjectByName = `-- name: GetSubjectByName :one
-SELECT id, name FROM subjects WHERE name = ?
-`
-
-func (q *Queries) GetSubjectByName(ctx context.Context, name string) (Subject, error) {
-	row := q.db.QueryRowContext(ctx, getSubjectByName, name)
-	var i Subject
-	err := row.Scan(&i.ID, &i.Name)
-	return i, err
-}
-
-const getSubjectsByBookIDs = `-- name: GetSubjectsByBookIDs :many
-SELECT bs.book_id, s.name
-FROM book_subjects bs
-JOIN subjects s ON s.id = bs.subject_id
-WHERE bs.book_id IN (/*SLICE:book_ids*/?)
-ORDER BY bs.book_id, s.name
-`
-
-type GetSubjectsByBookIDsRow struct {
-	BookID int64
-	Name   string
-}
-
-func (q *Queries) GetSubjectsByBookIDs(ctx context.Context, bookIds []int64) ([]GetSubjectsByBookIDsRow, error) {
-	query := getSubjectsByBookIDs
-	var queryParams []interface{}
-	if len(bookIds) > 0 {
-		for _, v := range bookIds {
-			queryParams = append(queryParams, v)
-		}
-		query = strings.Replace(query, "/*SLICE:book_ids*/?", strings.Repeat(",?", len(bookIds))[1:], 1)
-	} else {
-		query = strings.Replace(query, "/*SLICE:book_ids*/?", "NULL", 1)
-	}
-	rows, err := q.db.QueryContext(ctx, query, queryParams...)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var items []GetSubjectsByBookIDsRow
-	for rows.Next() {
-		var i GetSubjectsByBookIDsRow
-		if err := rows.Scan(&i.BookID, &i.Name); err != nil {
-			return nil, err
-		}
-		items = append(items, i)
-	}
-	if err := rows.Close(); err != nil {
-		return nil, err
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
-}
-
-const getTagByName = `-- name: GetTagByName :one
-SELECT id, name FROM tags WHERE name = ?
-`
-
-func (q *Queries) GetTagByName(ctx context.Context, name string) (Tag, error) {
-	row := q.db.QueryRowContext(ctx, getTagByName, name)
-	var i Tag
-	err := row.Scan(&i.ID, &i.Name)
-	return i, err
-}
-
-const getTagsByBookIDs = `-- name: GetTagsByBookIDs :many
-SELECT bt.book_id, t.name
-FROM book_tags bt
-JOIN tags t ON t.id = bt.tag_id
-WHERE bt.book_id IN (/*SLICE:book_ids*/?)
-ORDER BY bt.book_id, t.name
-`
-
-type GetTagsByBookIDsRow struct {
-	BookID int64
-	Name   string
-}
-
-func (q *Queries) GetTagsByBookIDs(ctx context.Context, bookIds []int64) ([]GetTagsByBookIDsRow, error) {
-	query := getTagsByBookIDs
-	var queryParams []interface{}
-	if len(bookIds) > 0 {
-		for _, v := range bookIds {
-			queryParams = append(queryParams, v)
-		}
-		query = strings.Replace(query, "/*SLICE:book_ids*/?", strings.Repeat(",?", len(bookIds))[1:], 1)
-	} else {
-		query = strings.Replace(query, "/*SLICE:book_ids*/?", "NULL", 1)
-	}
-	rows, err := q.db.QueryContext(ctx, query, queryParams...)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var items []GetTagsByBookIDsRow
-	for rows.Next() {
-		var i GetTagsByBookIDsRow
-		if err := rows.Scan(&i.BookID, &i.Name); err != nil {
-			return nil, err
-		}
-		items = append(items, i)
-	}
-	if err := rows.Close(); err != nil {
-		return nil, err
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
-}
-
-const insertAuthor = `-- name: InsertAuthor :exec
-
-INSERT INTO authors (name, sort_name) VALUES (?, ?)
-ON CONFLICT(name) DO UPDATE SET sort_name = excluded.sort_name
-WHERE excluded.sort_name != '' AND authors.sort_name = ''
-`
-
-type InsertAuthorParams struct {
-	Name     string
-	SortName string
-}
-
-// Author operations
-func (q *Queries) InsertAuthor(ctx context.Context, arg InsertAuthorParams) error {
-	_, err := q.db.ExecContext(ctx, insertAuthor, arg.Name, arg.SortName)
-	return err
-}
-
 const insertBook = `-- name: InsertBook :exec
 
 
 INSERT INTO books (
-    id, title, sort_title, pubdate, description, language, publisher, rights,
-    file_path, format, cover_path, status, rating,
+    id, title, sort_title, pubdate, description, language, publisher,
+    file_path, format, status, rating,
     date_added, date_modified, series_id, series_index,
-    cover_size, file_size, file_mtime, meta_mtime, meta_size
-) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    file_size, file_mtime, meta_mtime, meta_size
+) VALUES (
+    ?1, ?2, ?3, ?4,
+    ?5, ?6, ?7,
+    ?8, ?9, ?10, ?11,
+    ?12, ?13,
+    (SELECT id FROM series WHERE name = ?14), ?15,
+    ?16, ?17, ?18, ?19
+)
 `
 
 type InsertBookParams struct {
@@ -612,17 +447,14 @@ type InsertBookParams struct {
 	Description  string
 	Language     string
 	Publisher    string
-	Rights       string
 	FilePath     string
 	Format       string
-	CoverPath    string
 	Status       string
 	Rating       float64
 	DateAdded    string
 	DateModified string
-	SeriesID     sql.NullInt64
+	SeriesName   sql.NullString
 	SeriesIndex  sql.NullString
-	CoverSize    int64
 	FileSize     int64
 	FileMtime    int64
 	MetaMtime    int64
@@ -643,17 +475,14 @@ func (q *Queries) InsertBook(ctx context.Context, arg InsertBookParams) error {
 		arg.Description,
 		arg.Language,
 		arg.Publisher,
-		arg.Rights,
 		arg.FilePath,
 		arg.Format,
-		arg.CoverPath,
 		arg.Status,
 		arg.Rating,
 		arg.DateAdded,
 		arg.DateModified,
-		arg.SeriesID,
+		arg.SeriesName,
 		arg.SeriesIndex,
-		arg.CoverSize,
 		arg.FileSize,
 		arg.FileMtime,
 		arg.MetaMtime,
@@ -663,76 +492,65 @@ func (q *Queries) InsertBook(ctx context.Context, arg InsertBookParams) error {
 }
 
 const insertBookAuthor = `-- name: InsertBookAuthor :exec
-INSERT INTO book_authors (book_id, author_id, position) VALUES (?, ?, ?)
+INSERT INTO book_authors (book_id, position, name, sort_name) VALUES (?, ?, ?, ?)
 `
 
 type InsertBookAuthorParams struct {
 	BookID   int64
-	AuthorID int64
 	Position int64
+	Name     string
+	SortName string
 }
 
 func (q *Queries) InsertBookAuthor(ctx context.Context, arg InsertBookAuthorParams) error {
-	_, err := q.db.ExecContext(ctx, insertBookAuthor, arg.BookID, arg.AuthorID, arg.Position)
+	_, err := q.db.ExecContext(ctx, insertBookAuthor,
+		arg.BookID,
+		arg.Position,
+		arg.Name,
+		arg.SortName,
+	)
 	return err
 }
 
 const insertBookContributor = `-- name: InsertBookContributor :exec
-INSERT INTO book_contributors (book_id, contributor_id, position) VALUES (?, ?, ?)
+INSERT INTO book_contributors (book_id, position, name, role) VALUES (?, ?, ?, ?)
 `
 
 type InsertBookContributorParams struct {
-	BookID        int64
-	ContributorID int64
-	Position      int64
+	BookID   int64
+	Position int64
+	Name     string
+	Role     string
 }
 
 func (q *Queries) InsertBookContributor(ctx context.Context, arg InsertBookContributorParams) error {
-	_, err := q.db.ExecContext(ctx, insertBookContributor, arg.BookID, arg.ContributorID, arg.Position)
+	_, err := q.db.ExecContext(ctx, insertBookContributor,
+		arg.BookID,
+		arg.Position,
+		arg.Name,
+		arg.Role,
+	)
 	return err
 }
 
-const insertBookSubject = `-- name: InsertBookSubject :exec
-INSERT INTO book_subjects (book_id, subject_id) VALUES (?, ?)
+const insertBookField = `-- name: InsertBookField :exec
+INSERT INTO book_fields (book_id, name, position, value) VALUES (?, ?, ?, ?)
 `
 
-type InsertBookSubjectParams struct {
-	BookID    int64
-	SubjectID int64
+type InsertBookFieldParams struct {
+	BookID   int64
+	Name     string
+	Position int64
+	Value    string
 }
 
-func (q *Queries) InsertBookSubject(ctx context.Context, arg InsertBookSubjectParams) error {
-	_, err := q.db.ExecContext(ctx, insertBookSubject, arg.BookID, arg.SubjectID)
-	return err
-}
-
-const insertBookTag = `-- name: InsertBookTag :exec
-INSERT INTO book_tags (book_id, tag_id) VALUES (?, ?)
-`
-
-type InsertBookTagParams struct {
-	BookID int64
-	TagID  int64
-}
-
-func (q *Queries) InsertBookTag(ctx context.Context, arg InsertBookTagParams) error {
-	_, err := q.db.ExecContext(ctx, insertBookTag, arg.BookID, arg.TagID)
-	return err
-}
-
-const insertContributor = `-- name: InsertContributor :exec
-
-INSERT OR IGNORE INTO contributors (name, role) VALUES (?, ?)
-`
-
-type InsertContributorParams struct {
-	Name string
-	Role string
-}
-
-// Contributor operations
-func (q *Queries) InsertContributor(ctx context.Context, arg InsertContributorParams) error {
-	_, err := q.db.ExecContext(ctx, insertContributor, arg.Name, arg.Role)
+func (q *Queries) InsertBookField(ctx context.Context, arg InsertBookFieldParams) error {
+	_, err := q.db.ExecContext(ctx, insertBookField,
+		arg.BookID,
+		arg.Name,
+		arg.Position,
+		arg.Value,
+	)
 	return err
 }
 
@@ -768,6 +586,9 @@ INSERT OR IGNORE INTO series (name) VALUES (?)
 `
 
 // Series operations
+// InsertSeries runs before the book's own insert, which looks the series id
+// up by its name. A missing row reads as NULL, and the series pairing CHECK
+// refuses that with series_index set, so a missed InsertSeries fails loudly.
 func (q *Queries) InsertSeries(ctx context.Context, name string) error {
 	_, err := q.db.ExecContext(ctx, insertSeries, name)
 	return err
@@ -797,28 +618,6 @@ func (q *Queries) InsertSkippedBook(ctx context.Context, arg InsertSkippedBookPa
 	return err
 }
 
-const insertSubject = `-- name: InsertSubject :exec
-
-INSERT OR IGNORE INTO subjects (name) VALUES (?)
-`
-
-// Subject operations
-func (q *Queries) InsertSubject(ctx context.Context, name string) error {
-	_, err := q.db.ExecContext(ctx, insertSubject, name)
-	return err
-}
-
-const insertTag = `-- name: InsertTag :exec
-
-INSERT OR IGNORE INTO tags (name) VALUES (?)
-`
-
-// Tag operations
-func (q *Queries) InsertTag(ctx context.Context, name string) error {
-	_, err := q.db.ExecContext(ctx, insertTag, name)
-	return err
-}
-
 const lastIssuedBookID = `-- name: LastIssuedBookID :one
 SELECT CAST(COALESCE(MAX(id), 0) AS INTEGER) FROM book_id_seq
 `
@@ -832,11 +631,10 @@ func (q *Queries) LastIssuedBookID(ctx context.Context) (int64, error) {
 
 const listAuthors = `-- name: ListAuthors :many
 
-SELECT a.name, COUNT(ba.book_id) AS book_count
-FROM authors a
-         JOIN book_authors ba ON ba.author_id = a.id
-GROUP BY a.id
-ORDER BY a.sort_name, a.name
+SELECT name, COUNT(*) AS book_count
+FROM book_authors
+GROUP BY name
+ORDER BY COALESCE(MIN(NULLIF(sort_name, '')), name), name
 `
 
 type ListAuthorsRow struct {
@@ -846,7 +644,9 @@ type ListAuthorsRow struct {
 
 // Facet listings
 // Ordered by sort_name, so "van Gogh" files under V. Collation is the
-// database's job, and no caller re-sorts.
+// database's job, and no caller re-sorts. Books may disagree on an author's
+// sort name, so the least non-empty one decides, whatever order books were
+// written in; an author no book gives one sorts by name.
 func (q *Queries) ListAuthors(ctx context.Context) ([]ListAuthorsRow, error) {
 	rows, err := q.db.QueryContext(ctx, listAuthors)
 	if err != nil {
@@ -907,11 +707,11 @@ func (q *Queries) ListSeries(ctx context.Context) ([]ListSeriesRow, error) {
 }
 
 const listTags = `-- name: ListTags :many
-SELECT t.name, COUNT(bt.book_id) AS book_count
-FROM tags t
-         JOIN book_tags bt ON bt.tag_id = t.id
-GROUP BY t.id
-ORDER BY t.name
+SELECT f.value AS name, COUNT(DISTINCT f.book_id) AS book_count
+FROM book_fields f
+WHERE f.name = ?1
+GROUP BY f.value
+ORDER BY f.value
 `
 
 type ListTagsRow struct {
@@ -919,8 +719,8 @@ type ListTagsRow struct {
 	BookCount int64
 }
 
-func (q *Queries) ListTags(ctx context.Context) ([]ListTagsRow, error) {
-	rows, err := q.db.QueryContext(ctx, listTags)
+func (q *Queries) ListTags(ctx context.Context, tagsField string) ([]ListTagsRow, error) {
+	rows, err := q.db.QueryContext(ctx, listTags, tagsField)
 	if err != nil {
 		return nil, err
 	}
@@ -964,36 +764,28 @@ func (q *Queries) SetBookIDSequence(ctx context.Context, id int64) error {
 	return err
 }
 
-const updateBookSeries = `-- name: UpdateBookSeries :exec
-UPDATE books SET series_id = ?, series_index = ? WHERE id = ?
-`
-
-type UpdateBookSeriesParams struct {
-	SeriesID    sql.NullInt64
-	SeriesIndex sql.NullString
-	ID          int64
-}
-
-func (q *Queries) UpdateBookSeries(ctx context.Context, arg UpdateBookSeriesParams) error {
-	_, err := q.db.ExecContext(ctx, updateBookSeries, arg.SeriesID, arg.SeriesIndex, arg.ID)
-	return err
-}
-
 const upsertBook = `-- name: UpsertBook :exec
 INSERT INTO books (
-    id, title, sort_title, pubdate, description, language, publisher, rights,
-    file_path, format, cover_path, status, rating,
+    id, title, sort_title, pubdate, description, language, publisher,
+    file_path, format, status, rating,
     date_added, date_modified, series_id, series_index,
-    cover_size, file_size, file_mtime, meta_mtime, meta_size
-) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    file_size, file_mtime, meta_mtime, meta_size
+) VALUES (
+    ?1, ?2, ?3, ?4,
+    ?5, ?6, ?7,
+    ?8, ?9, ?10, ?11,
+    ?12, ?13,
+    (SELECT id FROM series WHERE name = ?14), ?15,
+    ?16, ?17, ?18, ?19
+)
 ON CONFLICT(id) DO UPDATE SET
     title=excluded.title, sort_title=excluded.sort_title, pubdate=excluded.pubdate,
     description=excluded.description, language=excluded.language,
-    publisher=excluded.publisher, rights=excluded.rights,
+    publisher=excluded.publisher,
     file_path=excluded.file_path, format=excluded.format,
-    cover_path=excluded.cover_path, status=excluded.status, rating=excluded.rating,
+    status=excluded.status, rating=excluded.rating,
     date_added=excluded.date_added, date_modified=excluded.date_modified,
-    cover_size=excluded.cover_size,
+    series_id=excluded.series_id, series_index=excluded.series_index,
     file_size=excluded.file_size, file_mtime=excluded.file_mtime,
     meta_mtime=excluded.meta_mtime, meta_size=excluded.meta_size
 `
@@ -1006,17 +798,14 @@ type UpsertBookParams struct {
 	Description  string
 	Language     string
 	Publisher    string
-	Rights       string
 	FilePath     string
 	Format       string
-	CoverPath    string
 	Status       string
 	Rating       float64
 	DateAdded    string
 	DateModified string
-	SeriesID     sql.NullInt64
+	SeriesName   sql.NullString
 	SeriesIndex  sql.NullString
-	CoverSize    int64
 	FileSize     int64
 	FileMtime    int64
 	MetaMtime    int64
@@ -1032,17 +821,14 @@ func (q *Queries) UpsertBook(ctx context.Context, arg UpsertBookParams) error {
 		arg.Description,
 		arg.Language,
 		arg.Publisher,
-		arg.Rights,
 		arg.FilePath,
 		arg.Format,
-		arg.CoverPath,
 		arg.Status,
 		arg.Rating,
 		arg.DateAdded,
 		arg.DateModified,
-		arg.SeriesID,
+		arg.SeriesName,
 		arg.SeriesIndex,
-		arg.CoverSize,
 		arg.FileSize,
 		arg.FileMtime,
 		arg.MetaMtime,
