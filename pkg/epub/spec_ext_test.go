@@ -1087,7 +1087,7 @@ func TestPublisherReadEPUB2(t *testing.T) {
 }
 
 // §5.5.3.2.1 makes dc:publisher repeatable and names no primary. Ours: the
-// first wins (docs/DECISIONS.md #27).
+// first wins (adrs/0027-single-valued-dublin-core.md).
 func TestPublisherFirstWins(t *testing.T) {
 	opf := epubtest.EPUB3(`    <dc:publisher>First Publisher</dc:publisher>
     <dc:publisher>Second Publisher</dc:publisher>`)
@@ -1167,7 +1167,7 @@ func TestRightsReadEPUB2(t *testing.T) {
 }
 
 // §5.5.3.2.1 makes dc:rights repeatable and names no primary. Ours: the first
-// wins (docs/DECISIONS.md #27).
+// wins (adrs/0027-single-valued-dublin-core.md).
 func TestRightsFirstWins(t *testing.T) {
 	opf := epubtest.EPUB3(`    <dc:rights>First rights</dc:rights>
     <dc:rights>Second rights</dc:rights>`)
@@ -1525,7 +1525,7 @@ func TestSpecContributorRolesReadInOrder(t *testing.T) {
 // --- Repeatable-but-single-valued preservation tests ---
 
 // §5.5.3.2.1 makes dc:publisher repeatable. Ours: an edit rewrites the first
-// and keeps the rest (docs/DECISIONS.md #27).
+// and keeps the rest (adrs/0027-single-valued-dublin-core.md).
 func TestPublisherSecondElementSurvivesWrite(t *testing.T) {
 	opf := epubtest.EPUB3(`    <dc:publisher>First Publisher</dc:publisher>
     <dc:publisher>Second Publisher</dc:publisher>`)
@@ -1553,7 +1553,7 @@ func TestPublisherSecondElementSurvivesWrite(t *testing.T) {
 }
 
 // §5.5.3.2.1 makes dc:rights repeatable. Ours: an edit rewrites the first and
-// keeps the rest (docs/DECISIONS.md #27).
+// keeps the rest (adrs/0027-single-valued-dublin-core.md).
 func TestRightsSecondElementSurvivesWrite(t *testing.T) {
 	opf := epubtest.EPUB3(`    <dc:rights>First Rights</dc:rights>
     <dc:rights>Second Rights</dc:rights>`)
@@ -1581,7 +1581,7 @@ func TestRightsSecondElementSurvivesWrite(t *testing.T) {
 }
 
 // §5.5.3.2.1 makes dc:description repeatable. Ours: an edit rewrites the first
-// and keeps the rest (docs/DECISIONS.md #27).
+// and keeps the rest (adrs/0027-single-valued-dublin-core.md).
 func TestDescriptionSecondElementSurvivesWrite(t *testing.T) {
 	opf := epubtest.EPUB3(`    <dc:description>First Description</dc:description>
     <dc:description>Second Description</dc:description>`)

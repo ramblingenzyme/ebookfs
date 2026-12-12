@@ -11,7 +11,7 @@ type Config struct {
 	Root string
 	// InboxTemp holds uploads until they are moved under Root.
 	InboxTemp string
-	// IndexPath is the SQLite index, a cache of Root (docs/DECISIONS.md #2). It
+	// IndexPath is the SQLite index, a cache of Root (adrs/0002-filesystem-as-source-of-truth.md). It
 	// may be deleted; the next Open rebuilds it.
 	IndexPath string
 	// StateDir is where a hook keeps state outside the book directories; Setup

@@ -107,7 +107,7 @@ func openLocked(cfg Config, o options, lockFile *os.File) (*Library, error) {
 
 	if err := reconcile.Run(lib.store, idx, lib.formats, o.forceReindex); err != nil {
 		// lib is never returned, so nothing else would close the index. A
-		// duplicate book id makes this a routine path (docs/DECISIONS.md #14).
+		// duplicate book id makes this a routine path (adrs/0013-duplicate-ids-hard-error.md).
 		idx.Close()
 		return nil, fmt.Errorf("reindexing library: %w", err)
 	}

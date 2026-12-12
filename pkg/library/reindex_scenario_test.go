@@ -228,7 +228,7 @@ func TestUnstattableBookReservesID(t *testing.T) {
 }
 
 // Last resort for an unparseable sidecar: the id is still in the directory
-// name. Reissuing it makes the repaired sidecar fatal (docs/DECISIONS.md #14).
+// name. Reissuing it makes the repaired sidecar fatal (adrs/0013-duplicate-ids-hard-error.md).
 func TestUnreadableMetaReservesIDFromPath(t *testing.T) {
 	cfg := testConfig(t)
 	book := ingestStopped(t, cfg, "Ghost")
@@ -314,7 +314,7 @@ func TestInvalidMetaSkipsOnlyItsBook(t *testing.T) {
 	}
 }
 
-// Two directories claiming one id is fatal (DECISIONS #14). The error names
+// Two directories claiming one id is fatal (adrs/0013-duplicate-ids-hard-error.md). The error names
 // both, where the bare SQLite constraint error names neither.
 func TestDuplicateBookIDFailsOpenNamingBothPaths(t *testing.T) {
 	cfg := testConfig(t)

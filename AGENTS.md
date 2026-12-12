@@ -7,10 +7,10 @@
 - `pkg/epub/` — public EPUB parsing library (`README.md`); `internal/` holds `content`, `ncx`, `ocf`, `opf`, `xml`
 - `pkg/pdf/` — public PDF metadata library (`README.md`); `internal/` holds `cos` (objects, filters, text strings), `xref` (file structure, incremental updates), `xmp`
 - `pkg/library/` — library management (config, concurrency); `internal/` holds `drift`, `epub`, `fsutil`, `index`, `reconcile`, `store`
-- `docs/` — `DECISIONS.md`, `adding-a-field.md`, `deployment.md`, `kosync.md`, `namespace.md`, `security.md`
+- `docs/` — `adding-a-field.md`, `deployment.md`, `kosync.md`, `namespace.md`, `security.md`
 - `adrs/` — architecture decision records
 - `config.toml` — runtime config; `configs/config.example.toml` is the template
-- `tasks.rec` — task database managed by `rt`; never edit directly
+- `tasks.rec` — task database managed by `ptah`; never edit directly
 - `scripts/`, `testdata/`, `build/` (Dockerfile) — support material
 
 ## Comments
@@ -57,7 +57,7 @@ The one exception: a regression test may name the defect it guards.
 Templates write empty comments. `// Name does X` and "…rather than X, which
 would Y" are always available, so reach for a form only after the comment has
 passed the test. Open a doc comment on its identifier. Keep field comments to
-one line. Put reasoning that spans packages in docs/DECISIONS.md and point to
+one line. Put reasoning that spans packages in `adrs/` and point to
 it.
 
 Test functions skip the name, since it sits on the next line. Open on the
@@ -135,7 +135,7 @@ Stays out:
     package, moving code between packages without changing what a consumer
     imports).
   - Implementation mechanism when the observable result already says it. The
-    "how" belongs in DECISIONS.md or code comments.
+    "how" belongs in an ADR or code comments.
   - Repo layout trivia (a Dockerfile's path, where test helpers moved).
   - Internal convenience functions no caller outside the package uses.
 
@@ -146,12 +146,13 @@ the code don't belong here.
 
 ## Working
 
-Run `rt prime` before starting work.
+Run `ptah prime` before starting work.
+Run `ra prime` before starting work.
 
   - **Before compressing:** check whether a premature abstraction should be
     undone first. A method that reads one field of its receiver usually wants
     to be a free function taking that value.
-  - **Before calling something a bug:** grep docs/DECISIONS.md. Several
+  - **Before calling something a bug:** grep adrs/. Several
     decisions choose strictness over availability and look like defects. If a
     decision covers it, honour it or raise the conflict and ask. Improving the
     diagnostics of a deliberate failure is usually welcome.
