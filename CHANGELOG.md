@@ -5,32 +5,6 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
-
-### Added
-
-- **`Book.Format()` and `library.Format`.** Each book reports its file format, such as `library.FormatEPUB`, and `Format.MediaType()` gives its media type. The first startup after upgrading reindexes.
-
-- **`opf` command.** `cmd/opf` prints an epub's raw package document (the OPF) to stdout, for piping into `xmllint` or reading directly. It takes one epub path and touches no library or config, building only on `pkg/epub`. A dev/operator tool, not shipped in the Docker image.
-
-### Fixed
-
-- `pkg/epub` reports a plain zip, such as a `.cbz`, as `ErrNotEpub` instead of `ErrContainer`.
-
-### Changed
-
-- **Tags and subjects keep their order.** A book's tags come back in the order its `meta.toml` lists them, and its subjects in the order its file does, rather than alphabetically. Editing a book no longer re-sorts the tags in its `meta.toml`. The library-wide tag listing is still alphabetical.
-
-- **Each book keeps its own author sort names.** A book reports the file-as its own file gives each author. Before, every book showed the first sort name the index had seen for that author, so editing one book's `authors` file could write another book's sort name into it. The authors listing sorts each author by the alphabetically first of their sort names, and an author no book gives a sort name by their name, where before they were listed first.
-
-- **`EpubReader` is now `Reader`.** `Library.Content` and the hooks' `openFile` return it, and it has no `OPF()` method. `Book.EpubPath()` and `Book.EpubSize()` are now `Path()` and `Size()`. Match a reader's errors against `library.ErrClosed` and `library.ErrNoCover`, not the `pkg/epub` values.
-
-### Removed
-
-- **`Author.ID`.** Authors are stored per book, as each book's file names them, so there is no author record to number. Identify an author by `Name`.
-
-- **`library.ErrNotEpub`, `ErrContainer`, `ErrNoRootfile` and `ErrRootfileMissing`.** Ingest reports `ErrUnknownFormat` for an unrecognized file and `ErrInvalidBook` for a broken epub.
-
 ## [1.0.0-beta5] - 2026-12-05
 
 ### Added
@@ -97,13 +71,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - **`ctl reindex`.** Use `--reindex` at startup.
 
-- **The `opf` file in each book's 9P directory.** The raw package document, served live from the epub, is gone from the namespace; run the `opf` command on the epub instead. The OPF's stored uncompressed size is dropped with it. The index schema version is bumped, so the first startup after upgrading reindexes.
-
 ## [1.0.0-beta4] - 2026-08-29
 
 ### Added
 
-- **ctl id-specs accept search query syntax.** Every id-spec, the first argument to `add-tag`, `remove-tag`, `set-status`, `set-rating` and `delete`, now takes the same `prefix:value` query language as the search view:
+- **ctl id-specs accept search query syntax.** Every id-spec — the first argument to `add-tag`, `remove-tag`, `set-status`, `set-rating`, and `delete` — now takes the same `prefix:value` query language as the search view:
   ```
   add-tag classic author:"Isaac Asimov"+status:read
   set-status reading tag:favorites
@@ -112,9 +84,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   Title matches in `ctl` are exact (not substring), so a mutating command can only reach the book the operator named. The `help` file documents the full syntax.
 - **Query.Order, Query.Limit, Query.ExactTitles.** `Query` gains `Order` (sort by title, date added, date modified, rating, or pubdate), `Limit` (cap result count), and `ExactTitles` (exact match instead of substring, used by `ctl` to prevent accidental edits).
 - **store.Update.** A dedicated method for updating a book's files, separate from `Ingest`.
+- **HasSeries and SeriesName helpers.** Simplify nil checks on series fields.
 - **Calibre sort_title field support.** Can now read and write Calibre's sort_title metadata field.
 - **NCX sync for author and title edits.** When editing author or title fields, the NCX (navigation control file) is now synchronized to keep the table of contents consistent.
 - **Cover dimensions on edit.** Support for setting cover image dimensions when editing cover metadata.
+- **Slot abstraction for etree updates.** Field setters now use a slot abstraction that pushes etree updates out of individual field handlers, making the edit path more uniform.
 
 ### Changed
 
@@ -130,9 +104,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Library.Query(model.Filter).** Replaced by `Library.Search(model.Query)`.
 - **Query.Recent.** Replaced by `Query.Order`, which generalises "recent books" to any ordering.
 - **epub.Book.** Code uses `model.Bib` directly, eliminating a redundant type.
+- **Dead code.** Simplifications across the codebase, including unused filters, redundant conversions, and obsolete comments.
 
 ### Fixed
 
 - **sql.ErrNoRows no longer leaks out of the library package.** Internal lookup misses are handled before crossing the library boundary, so callers see clean errors.
 - **Removed unneeded in-memory filters from renameTag and renameSeries.** These commands now rely on the database query to return only matching books, avoiding redundant filtering.
-- **EPUB spec compliance.** Cover detection during edits, the Dublin Core prefix on title elements, removal of duplicate `<dc:title>` when setting a title, URL-encoded rootfile paths in the container, consistent file lookup between parse and zip, and validation that `mimetype` is the first zip entry.
+- **Cover image detection fixed.** Cover images are now correctly detected and handled during edits.
+- **DC prefix for title ensured.** Title elements now properly use the Dublin Core prefix.
+- **Duplicate dc:title elements removed.** When setting a title, any other `<dc:title>` elements in the OPF are now removed, preventing duplicate titles.
+- **Spec compliance fixes.** Fixed various spec gaps and incorrect/lossy sanitize handling in epub parsing.
+- **Encoded rootfile paths.** Fixed handling of URL-encoded rootfile paths in the epub container.
+- **File lookup consistency.** Parse and zip operations now handle file lookups the same way, eliminating inconsistencies.
+- **Mimetype as first zip entry.** Added validation that mimetype is the first entry in the zip archive, as required by the EPUB spec.

@@ -11,6 +11,7 @@
 - `adrs/` — architecture decision records
 - `config.toml` — runtime config; `configs/config.example.toml` is the template
 - `tasks.rec` — task database managed by `ptah`; never edit directly
+- `changes/` — unreleased changelog entries managed by `thoth`
 - `scripts/`, `testdata/`, `build/` (Dockerfile) — support material
 
 ## Comments
@@ -119,35 +120,22 @@ Turn history into a standing property:
 
 ## Changelog
 
-The audience is anyone who runs the binary, mounts over 9P, browses the OPDS
-catalog, or imports `pkg/library` or `pkg/epub`.
+`thoth prime` gives the workflow. The audience is anyone who runs the binary,
+mounts over 9P, browses the OPDS catalog, or imports `pkg/library`, `pkg/epub`
+or `pkg/pdf`.
 
-Goes in:
-
-  - New capabilities a user can observe or invoke.
-  - Behavior changes, including fixes (name the symptom the user saw).
-  - Breaking changes to the public API or config keys.
-  - Removed features that previously served users.
-
-Stays out:
-
-  - Internal restructuring with no behavior change (extracting a helper
-    package, moving code between packages without changing what a consumer
-    imports).
-  - Implementation mechanism when the observable result already says it. The
+  - A fix names the symptom the user saw.
+  - One paragraph per entry. The mechanism may appear if it changes what the
+    reader observes (a lock, a timeout, an fsync boundary). Otherwise the
     "how" belongs in an ADR or code comments.
-  - Repo layout trivia (a Dockerfile's path, where test helpers moved).
-  - Internal convenience functions no caller outside the package uses.
-
-One paragraph per entry. State what changed for the reader. The mechanism
-may appear if it changes what they expect to observe (a lock, a timeout,
-an fsync boundary). Details that only help someone debugging or extending
-the code don't belong here.
+  - Leave out repo layout trivia, such as a Dockerfile's path, and internal
+    convenience functions no caller outside the package uses.
 
 ## Working
 
 Run `ptah prime` before starting work.
 Run `ra prime` before starting work.
+Run `thoth prime` before starting work.
 
   - **Before compressing:** check whether a premature abstraction should be
     undone first. A method that reads one field of its receiver usually wants

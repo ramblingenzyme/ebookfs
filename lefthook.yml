@@ -14,3 +14,9 @@ pre-commit:
         status=$?
         rm -f "$patch"
         exit $status
+    - name: thoth
+      glob: "{changes/**,CHANGELOG.md}"
+      run: thoth check
+    - name: ra
+      glob: "adrs/**"
+      run: ra check
