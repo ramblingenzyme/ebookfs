@@ -154,7 +154,7 @@ Parent: 6q3b
 Created: Tue, 08 Dec 2026 00:22:26 +1100
 Id: h8kp
 Title: Remove OPF virtual file, add ctl command
-Status: ToDo
+Status: Done
 Description: OPF is exposed as a virtual file in the 9P namespace. Drop it. Replace with a ctl command that dumps or patches the package document on demand, keeping the raw XML available to tooling without it occupying the namespace.
 Label: library
 Priority: P1
@@ -164,7 +164,7 @@ Parent: 6q3b
 Created: Tue, 08 Dec 2026 00:22:26 +1100
 Id: frsp
 Title: Unify in-memory and index query filtering
-Status: ToDo
+Status: Done
 Description: Book filtering is split: some predicates run in SQL against the index, others post-filter hydrated results in Go. Collapse into a single query path so a caller does not need to know which fields are indexed and which are in-memory, and so pagination and counting work against the full set.
 Label: library
 Priority: P1
@@ -174,7 +174,7 @@ Parent: 6q3b
 Created: Tue, 08 Dec 2026 00:22:27 +1100
 Id: g748
 Title: Index multi-format refactoring
-Status: ToDo
+Status: Done
 Description: The index schema and the reconcile pass are built around epub metadata: spine count, manifest entries, NCX presence. Refactor the index to store a format discriminator and a format-neutral metadata set, with per-format columns or a side table for format-specific fields.
 Label: library
 Priority: P1
