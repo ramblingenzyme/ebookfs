@@ -55,7 +55,7 @@ func (r *docRegistry) Lookup(docID string) (int64, bool) {
 // Restore rebuilds the index from all book sidecars and creates missing
 // sidecars. Server.Setup runs it, and it replaces the index wholesale, so it
 // must not run once Hook events can arrive.
-func (r *docRegistry) Restore(lib *library.Library) error {
+func (r *docRegistry) Restore(lib Library) error {
 	books, err := lib.Search(library.Query{})
 	if err != nil {
 		return fmt.Errorf("searching library: %w", err)
@@ -98,7 +98,7 @@ func (r *docRegistry) Restore(lib *library.Library) error {
 // restoreDocumentIDs runs under the per-book lock, creating a missing sidecar.
 // The book is re-read there, since the Restore snapshot's size may predate an
 // edit and would hash the wrong prefix of the file.
-func restoreDocumentIDs(lib *library.Library, id int64, root *os.Root) ([]string, error) {
+func restoreDocumentIDs(lib Library, id int64, root *os.Root) ([]string, error) {
 	raw, err := root.ReadFile("kosync.json")
 	if errors.Is(err, fs.ErrNotExist) {
 		book, err := lib.Get(id)
@@ -202,7 +202,7 @@ func (r *docRegistry) Forget(bookID int64) {
 // ReadProgress returns the stored progress for a document ID. found is false
 // for an unknown document ID, a book with no sidecar yet, or a book deleted
 // since the lookup.
-func (r *docRegistry) ReadProgress(lib *library.Library, docID string) (bookID int64, progress Progress, found bool, err error) {
+func (r *docRegistry) ReadProgress(lib Library, docID string) (bookID int64, progress Progress, found bool, err error) {
 	bookID, ok := r.Lookup(docID)
 	if !ok {
 		return 0, Progress{}, false, nil
@@ -229,7 +229,7 @@ func (r *docRegistry) ReadProgress(lib *library.Library, docID string) (bookID i
 // lock, returning the stored timestamp. found is false for an unknown
 // document ID or a book deleted since the lookup; the caller then stores
 // nothing.
-func (r *docRegistry) StoreProgress(lib *library.Library, docID string, progress Progress) (bookID, timestamp int64, found bool, err error) {
+func (r *docRegistry) StoreProgress(lib Library, docID string, progress Progress) (bookID, timestamp int64, found bool, err error) {
 	bookID, ok := r.Lookup(docID)
 	if !ok {
 		return 0, 0, false, nil

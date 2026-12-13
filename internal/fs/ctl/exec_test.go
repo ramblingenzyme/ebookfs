@@ -1,10 +1,10 @@
 package ctl
 
 import (
+	"os"
 	"testing"
 
-	"github.com/ramblingenzyme/ebookfs/internal/testing/mock"
-	"github.com/ramblingenzyme/ebookfs/internal/testing/util"
+	"github.com/ramblingenzyme/ebookfs/internal/testing/libtest"
 	"github.com/ramblingenzyme/ebookfs/pkg/library"
 )
 
@@ -13,7 +13,8 @@ import (
 func TestRenameSkipsABookThatChangedSinceTheSearch(t *testing.T) {
 	// The search claims a match, but the book carries no tag or series and a
 	// different author.
-	book := util.WrapBook(util.MakeMutableBook(1, "Foundation", "Someone Else"))
+	lib := libtest.Open(t)
+	libtest.Ingest(t, lib, "Foundation", "Someone Else")
 
 	for _, cmd := range []string{
 		`rename-author "Isaac Asimov" "I. Asimov"`,
@@ -21,20 +22,7 @@ func TestRenameSkipsABookThatChangedSinceTheSearch(t *testing.T) {
 		`rename-series "Old" "New"`,
 	} {
 		t.Run(cmd, func(t *testing.T) {
-			cf := newTestCtl(t, mock.Library{
-				SearchDeleter: mock.SearchDeleter{
-					SearchFn: func(library.Query) ([]*library.Book, error) {
-						return []*library.Book{book}, nil
-					},
-				},
-				UpdateFn: func(_ int64, fn func(*library.Book) *library.Edits) (*library.Book, bool, error) {
-					if e := fn(book); e != nil {
-						t.Fatalf("the book no longer matches, so it should not be edited: %+v", e)
-					}
-
-					return book, false, nil
-				},
-			})
+			cf := newTestCtl(t, staleSearch{lib})
 
 			const want = "ok: no books renamed\n1 skipped"
 			if got := cf.execute(cmd); got != want {
@@ -79,22 +67,18 @@ func TestCommandRejections(t *testing.T) {
 
 		{"unknown command", "frobnicate", `error: unknown command "frobnicate"`},
 	}
+	lib := libtest.Open(t)
+	libtest.Ingest(t, lib, "Foundation", "Isaac Asimov")
+
+	spy := &mutationSpy{}
+	if err := lib.AddHook(spy); err != nil {
+		t.Fatal(err)
+	}
+
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			// Both hooks fail the test rather than returning: a rejected
-			// command must not reach the library at all.
-			cf := newTestCtl(t, mock.Library{
-				SearchDeleter: mock.SearchDeleter{
-					DeleteFn: func(id int64) error {
-						t.Fatalf("rejected command still deleted book %d", id)
-						return nil
-					},
-				},
-				UpdateFn: func(id int64, _ func(*library.Book) *library.Edits) (*library.Book, bool, error) {
-					t.Fatalf("rejected command still edited book %d", id)
-					return nil, false, nil
-				},
-			})
+			spy.t = t
+			cf := newTestCtl(t, lib)
 
 			if got := cf.execute(tc.cmd); got != tc.want {
 				t.Errorf("execute(%q) = %q, want %q", tc.cmd, got, tc.want)
@@ -106,4 +90,25 @@ func TestCommandRejections(t *testing.T) {
 			}
 		})
 	}
+}
+
+// staleSearch returns every book whatever the query, as a search would that ran
+// before the books changed.
+type staleSearch struct{ *library.Library }
+
+func (s staleSearch) Search(library.Query) ([]*library.Book, error) {
+	return s.Library.Search(library.Query{})
+}
+
+type mutationSpy struct {
+	library.HookBase
+	t *testing.T
+}
+
+func (s *mutationSpy) OnEdited(b *library.Book, _ *os.Root, _ func() (library.Reader, error)) {
+	s.t.Errorf("rejected command still edited book %d", b.ID())
+}
+
+func (s *mutationSpy) OnDeleted(id int64) {
+	s.t.Errorf("rejected command still deleted book %d", id)
 }

@@ -3,7 +3,6 @@ package book
 import (
 	"testing"
 
-	"github.com/ramblingenzyme/ebookfs/internal/testing/mock"
 	"github.com/ramblingenzyme/ebookfs/internal/testing/util"
 	"github.com/ramblingenzyme/ebookfs/pkg/library"
 )
@@ -35,7 +34,7 @@ func TestEpubFileStat(t *testing.T) {
 		{"no book", func() *library.Book { return nil }, "stale.epub", 0},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			s := newTestEpubFile(t, "stale.epub", mock.ContentReader{}, tc.book).Stat()
+			s := newTestEpubFile(t, "stale.epub", nil, tc.book).Stat()
 			if s.Name != tc.wantName || s.Length != tc.wantLen {
 				t.Errorf("Stat = (%q, %d), want (%q, %d)", s.Name, s.Length, tc.wantName, tc.wantLen)
 			}

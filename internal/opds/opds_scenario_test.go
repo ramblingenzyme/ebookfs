@@ -1,5 +1,5 @@
 // The catalog driven the way an OPDS reader drives it: an HTTP request in, a
-// parsed Atom document out. Only the library is faked.
+// parsed Atom document out, over a real library.
 //
 // These pin what no single source file holds. A href written into one feed
 // routes back to the query it names, and a facet value with a slash or a space
@@ -11,15 +11,19 @@ import (
 	"bytes"
 	"encoding/xml"
 	"fmt"
+	"image"
+	"image/jpeg"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
+	"os"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 
-	"github.com/ramblingenzyme/ebookfs/internal/book"
-	"github.com/ramblingenzyme/ebookfs/internal/testing/mock"
-	"github.com/ramblingenzyme/ebookfs/internal/testing/util"
+	"github.com/ramblingenzyme/ebookfs/internal/testing/epubtest"
+	"github.com/ramblingenzyme/ebookfs/internal/testing/libtest"
 	"github.com/ramblingenzyme/ebookfs/pkg/library"
 )
 
@@ -66,44 +70,64 @@ func (f atomFeed) titles() []string {
 	return out
 }
 
-type fake struct {
-	mock.Catalog
-	queries []library.Query
-}
-
-// epubBody's length is the Content-Length the download assertions expect.
-const epubBody = "PK\x03\x04 pretend this is an epub"
-
-// newFake derives the facet listings from books, so a nav feed and the feed it
-// links to cannot disagree.
-func newFake(t *testing.T, books ...*library.Book) (*fake, http.Handler) {
+func newCatalog(t *testing.T) (*library.Library, http.Handler) {
 	t.Helper()
 
-	f := &fake{}
-	f.SearchFn = func(q library.Query) ([]*library.Book, error) {
-		f.queries = append(f.queries, q)
-		return filter(books, q), nil
+	lib := libtest.Open(t)
+
+	return lib, NewHandler(lib, "https://books.example.com")
+}
+
+func edit(t *testing.T, lib *library.Library, b *library.Book, e library.Edits) *library.Book {
+	t.Helper()
+
+	b, err := lib.Edit(b.ID(), e)
+	if err != nil {
+		t.Fatalf("Edit %d: %v", b.ID(), err)
 	}
-	f.GetFn = func(id int64) (*library.Book, error) {
-		for _, b := range books {
-			if b.ID() == id {
-				return b, nil
-			}
+
+	return b
+}
+
+// ingestPkg ingests pkg with cover as its OEBPS/cover.jpg. util.BuildTestEpub
+// cannot leave the cover out, and its placeholder bytes sniff as text.
+func ingestPkg(t *testing.T, lib *library.Library, pkg epubtest.Pkg, cover []byte) *library.Book {
+	t.Helper()
+
+	entries := epubtest.BaseEntries(pkg.EPUB3())
+	for i := range entries {
+		if entries[i].Name == "OEBPS/cover.jpg" {
+			entries[i].Data = cover
 		}
-
-		return nil, fmt.Errorf("book %d: %w", id, library.ErrBookNotFound)
 	}
-	f.ContentFn = func(int64) (library.Reader, error) {
-		return &mock.Reader{
-			Reader:  bytes.NewReader([]byte(epubBody)),
-			CoverFn: func() ([]byte, error) { return []byte("\x89PNG\r\n\x1a\n cover"), nil },
-		}, nil
-	}
-	f.AuthorsFn = func() ([]library.Facet, error) { return count(books, authorsOf), nil }
-	f.SeriesFn = func() ([]library.Facet, error) { return count(books, seriesOf), nil }
-	f.TagsFn = func() ([]library.Facet, error) { return count(books, (*library.Book).Tags), nil }
 
-	return f, NewHandler(f, "https://books.example.com")
+	data, err := os.ReadFile(epubtest.WriteEpub(t, entries))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	return libtest.IngestEpub(t, lib, data)
+}
+
+func dublinCore(title, author string) string {
+	return "    <dc:title>" + title + "</dc:title>\n    <dc:creator id=\"c1\">" + author + "</dc:creator>"
+}
+
+func jpegBytes(t *testing.T) []byte {
+	t.Helper()
+
+	var buf bytes.Buffer
+	if err := jpeg.Encode(&buf, image.NewGray(image.Rect(0, 0, 1, 1)), nil); err != nil {
+		t.Fatal(err)
+	}
+
+	return buf.Bytes()
+}
+
+func idOf(b *library.Book) string { return strconv.FormatInt(b.ID(), 10) }
+
+func contentPathOf(b *library.Book) string {
+	return Prefix + "/content/" + idOf(b) + "/" + url.PathEscape(b.Filename())
 }
 
 func get(t *testing.T, h http.Handler, path string) *httptest.ResponseRecorder {
@@ -133,10 +157,9 @@ func feed(t *testing.T, h http.Handler, path string) atomFeed {
 // Root renders the kinds table and Feed dispatches on it. A kind wired into
 // only one fails here rather than 404ing in a reader app.
 func TestEveryKindResolvesThroughToBooks(t *testing.T) {
-	b := util.MakeMutableBook(1, "Dune", "Frank Herbert")
-	b.Meta.Tags = []string{"scifi"}
-	b.Series = &book.SeriesRef{Name: "Dune", Index: "1"}
-	_, h := newFake(t, util.WrapBook(b))
+	lib, h := newCatalog(t)
+	b := libtest.Ingest(t, lib, "Dune", "Frank Herbert")
+	edit(t, lib, b, library.Edits{Tags: &[]string{"scifi"}, Series: new("Dune"), SeriesIndex: new("1")})
 
 	root := feed(t, h, Prefix+"/")
 	// Spelled out rather than read from kinds, to pin the wording and order a
@@ -175,9 +198,10 @@ func TestEveryKindResolvesThroughToBooks(t *testing.T) {
 
 // A slash and a space each broke the href when the value was a path segment.
 func TestFacetHrefRoundTripsAwkwardNames(t *testing.T) {
-	b := util.MakeMutableBook(1, "Either/Or", "Søren Kierkegaard")
-	b.Meta.Tags = []string{"philosophy/ethics"}
-	f, h := newFake(t, util.WrapBook(b))
+	lib, h := newCatalog(t)
+	b := libtest.Ingest(t, lib, "Either/Or", "Søren Kierkegaard")
+	edit(t, lib, b, library.Edits{Tags: &[]string{"philosophy/ethics"}})
+	libtest.Ingest(t, lib, "Fear and Trembling", "Søren Kierkegaard")
 
 	tags := feed(t, h, Prefix+"/feed/tag")
 	if got := tags.titles(); !slices.Equal(got, []string{"philosophy/ethics"}) {
@@ -188,24 +212,16 @@ func TestFacetHrefRoundTripsAwkwardNames(t *testing.T) {
 		t.Errorf("count = %q, want %q", got, "1 book")
 	}
 
-	f.queries = nil
 	books := feed(t, h, tags.Entries[0].Links[0].Href)
-
 	if got := books.titles(); !slices.Equal(got, []string{"Either/Or"}) {
-		t.Fatalf("books behind the tag = %v", got)
-	}
-
-	if len(f.queries) != 1 || !slices.Equal(f.queries[0].Tags, []string{"philosophy/ethics"}) {
-		t.Errorf("query = %+v, want Tags [philosophy/ethics]", f.queries)
+		t.Errorf("books behind the tag = %v", got)
 	}
 }
 
 func TestEntryCarriesAcquisitionAndMetadata(t *testing.T) {
-	b := util.MakeMutableBook(7, "Dune", "Frank Herbert")
-	b.Path = "Frank Herbert/Dune (7)/Dune.epub"
-	b.CoverPath = "OEBPS/cover.jpg"
-	b.Meta.Tags = []string{"scifi"}
-	_, h := newFake(t, util.WrapBook(b))
+	lib, h := newCatalog(t)
+	b := ingestPkg(t, lib, epubtest.Pkg{Meta: dublinCore("Dune", "Frank Herbert")}, jpegBytes(t))
+	b = edit(t, lib, b, library.Edits{Tags: &[]string{"scifi"}})
 
 	all := feed(t, h, Prefix+"/feed/all")
 	if len(all.Entries) != 1 {
@@ -213,8 +229,8 @@ func TestEntryCarriesAcquisitionAndMetadata(t *testing.T) {
 	}
 
 	e := all.Entries[0]
-	if e.ID != "urn:ebookfs:book:7" {
-		t.Errorf("atom:id = %q", e.ID)
+	if want := "urn:ebookfs:book:" + idOf(b); e.ID != want {
+		t.Errorf("atom:id = %q, want %q", e.ID, want)
 	}
 
 	if len(e.Authors) != 1 || e.Authors[0].Name != "Frank Herbert" {
@@ -239,39 +255,51 @@ func TestEntryCarriesAcquisitionAndMetadata(t *testing.T) {
 		}
 	}
 
-	if acquisition != Prefix+"/content/7/Dune.epub" {
-		t.Errorf("acquisition href = %q", acquisition)
+	if want := contentPathOf(b); acquisition != want {
+		t.Errorf("acquisition href = %q, want %q", acquisition, want)
 	}
 
-	if cover != Prefix+"/cover/7" {
-		t.Errorf("cover href = %q", cover)
+	if want := Prefix + "/cover/" + idOf(b); cover != want {
+		t.Errorf("cover href = %q, want %q", cover, want)
 	}
 }
 
 func TestDownloadSupportsRanges(t *testing.T) {
-	b := util.MakeMutableBook(7, "Dune", "Frank Herbert")
-	b.Path = "Frank Herbert/Dune (7)/Dune.epub"
-	b.Size = int64(len(epubBody))
-	_, h := newFake(t, util.WrapBook(b))
+	lib, h := newCatalog(t)
+	b := libtest.Ingest(t, lib, "Dune", "Frank Herbert")
+	path := contentPathOf(b)
 
-	w := get(t, h, Prefix+"/content/7/Dune.epub")
+	r, err := lib.Content(b.ID())
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	epub := make([]byte, b.Size())
+	_, err = r.ReadAt(epub, 0)
+	r.Close()
+
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	w := get(t, h, path)
 	if w.Code != http.StatusOK {
 		t.Fatalf("status %d, want 200", w.Code)
 	}
 
-	if got := w.Body.String(); got != epubBody {
-		t.Errorf("body = %q", got)
+	if !slices.Equal(w.Body.Bytes(), epub) {
+		t.Errorf("body is %d bytes, want the %d-byte epub", w.Body.Len(), len(epub))
 	}
 
 	if got := w.Header().Get("Content-Type"); got != "application/epub+zip" {
 		t.Errorf("content type = %q", got)
 	}
 
-	if got := w.Header().Get("Content-Disposition"); !strings.Contains(got, "Dune.epub") {
+	if got := w.Header().Get("Content-Disposition"); !strings.Contains(got, b.Filename()) {
 		t.Errorf("content disposition = %q", got)
 	}
 
-	req := httptest.NewRequest(http.MethodGet, Prefix+"/content/7/Dune.epub", nil)
+	req := httptest.NewRequest(http.MethodGet, path, nil)
 	req.Header.Set("Range", "bytes=2-5")
 
 	rw := httptest.NewRecorder()
@@ -281,40 +309,41 @@ func TestDownloadSupportsRanges(t *testing.T) {
 		t.Fatalf("range status %d, want 206", rw.Code)
 	}
 
-	if got := rw.Body.String(); got != epubBody[2:6] {
-		t.Errorf("range body = %q, want %q", got, epubBody[2:6])
+	if got := rw.Body.Bytes(); !slices.Equal(got, epub[2:6]) {
+		t.Errorf("range body = %q, want %q", got, epub[2:6])
 	}
 }
 
-// Cover images are served directly from the book's cover file without opening
-// the epub content.
+// The cover is served as the image bytes inside the epub, typed by sniffing
+// them.
 func TestCoverServedDirectly(t *testing.T) {
-	b := util.MakeMutableBook(7, "Dune", "Frank Herbert")
-	b.CoverPath = "OEBPS/cover.png"
-	_, h := newFake(t, util.WrapBook(b))
+	lib, h := newCatalog(t)
+	cover := jpegBytes(t)
+	b := ingestPkg(t, lib, epubtest.Pkg{Meta: dublinCore("Dune", "Frank Herbert")}, cover)
 
-	w := get(t, h, Prefix+"/cover/7")
+	w := get(t, h, Prefix+"/cover/"+idOf(b))
 	if w.Code != http.StatusOK {
 		t.Fatalf("status %d, want 200", w.Code)
 	}
 
-	if got := w.Header().Get("Content-Type"); got != "image/png" {
-		t.Errorf("content type = %q, want image/png", got)
+	if got := w.Header().Get("Content-Type"); got != "image/jpeg" {
+		t.Errorf("content type = %q, want image/jpeg", got)
+	}
+
+	if !slices.Equal(w.Body.Bytes(), cover) {
+		t.Errorf("body is %d bytes, want the epub's %d-byte cover", w.Body.Len(), len(cover))
 	}
 }
 
 func TestMissesAre404(t *testing.T) {
-	b := util.MakeMutableBook(7, "Dune", "Frank Herbert")
-	f, h := newFake(t, util.WrapBook(b))
-	f.ContentFn = func(int64) (library.Reader, error) {
-		return &mock.Reader{
-			Reader:  bytes.NewReader(nil),
-			CoverFn: func() ([]byte, error) { return nil, library.ErrNoCover },
-		}, nil
-	}
+	lib, h := newCatalog(t)
+	b := ingestPkg(t, lib, epubtest.Pkg{
+		Meta:     dublinCore("Dune", "Frank Herbert"),
+		Manifest: epubtest.ChapterOnlyManifest,
+	}, nil)
 
 	cases := map[string]int{
-		Prefix + "/cover/7":             http.StatusNotFound,
+		Prefix + "/cover/" + idOf(b):    http.StatusNotFound,
 		Prefix + "/cover/999":           http.StatusNotFound,
 		Prefix + "/content/999/x.epub":  http.StatusNotFound,
 		Prefix + "/feed/nonsense":       http.StatusNotFound,
@@ -330,7 +359,8 @@ func TestMissesAre404(t *testing.T) {
 // An author with no books gets an empty feed rather than a 404, since the
 // catalog cannot tell it from a name nobody queried.
 func TestUnknownAuthorIsAnEmptyFeed(t *testing.T) {
-	_, h := newFake(t, util.MakeBook(7, "Dune", "Frank Herbert"))
+	lib, h := newCatalog(t)
+	libtest.Ingest(t, lib, "Dune", "Frank Herbert")
 
 	if got := feed(t, h, Prefix+"/feed/author?value=Nobody").Entries; len(got) != 0 {
 		t.Errorf("entries = %d, want none", len(got))
@@ -340,14 +370,11 @@ func TestUnknownAuthorIsAnEmptyFeed(t *testing.T) {
 // The tag feed's href already carries ?value=, so a next link that dropped the
 // query string would page through the whole library instead of the tag.
 func TestPaginationLinksTheNextPage(t *testing.T) {
-	books := make([]*library.Book, pageSize+3)
-	for i := range books {
-		b := util.MakeMutableBook(int64(i+1), fmt.Sprintf("Book %03d", i+1))
-		b.Meta.Tags = []string{"scifi"}
-		books[i] = util.WrapBook(b)
+	lib, h := newCatalog(t)
+	for i := range pageSize + 3 {
+		b := libtest.Ingest(t, lib, fmt.Sprintf("Book %03d", i+1), "Author")
+		edit(t, lib, b, library.Edits{Tags: &[]string{"scifi"}})
 	}
-
-	_, h := newFake(t, books...)
 
 	for _, path := range []string{Prefix + "/feed/all", Prefix + "/feed/tag?value=scifi"} {
 		first := feed(t, h, path)
@@ -375,20 +402,15 @@ func TestPaginationLinksTheNextPage(t *testing.T) {
 	}
 }
 
+// "Dun" finds "Dune" only as a substring, and "Emma" proves the search filters.
 func TestSearchQueriesTitles(t *testing.T) {
-	f, h := newFake(t, util.MakeBook(1, "Dune"))
+	lib, h := newCatalog(t)
+	libtest.Ingest(t, lib, "Dune", "Frank Herbert")
+	libtest.Ingest(t, lib, "Emma", "Jane Austen")
 
 	results := feed(t, h, Prefix+"/search?q=Dun")
 	if got := results.titles(); !slices.Equal(got, []string{"Dune"}) {
 		t.Fatalf("results = %v", got)
-	}
-
-	if len(f.queries) != 1 || !slices.Equal(f.queries[0].Titles.Terms, []string{"Dun"}) {
-		t.Fatalf("query = %+v, want Titles [Dun]", f.queries)
-	}
-
-	if f.queries[0].Titles.Exact {
-		t.Error("search asked for exact titles; browsing wants the substring")
 	}
 
 	w := get(t, h, Prefix+"/opensearch.xml")
@@ -399,81 +421,4 @@ func TestSearchQueriesTitles(t *testing.T) {
 	if want := "https://books.example.com" + Prefix + "/search?q={searchTerms}"; !strings.Contains(w.Body.String(), want) {
 		t.Errorf("opensearch template is not %q:\n%s", want, w.Body)
 	}
-}
-
-// filter is the fake index, over only the fields the catalog's feeds set.
-func filter(books []*library.Book, q library.Query) []*library.Book {
-	var out []*library.Book
-
-	for _, b := range books {
-		if !matches(q.Authors, authorsOf(b)) || !matches(q.Tags, b.Tags()) ||
-			!matches(q.Series, seriesOf(b)) || !matches(q.Status, []string{b.Status()}) {
-			continue
-		}
-
-		if len(q.Titles.Terms) > 0 && !strings.Contains(b.Title(), q.Titles.Terms[0]) {
-			continue
-		}
-
-		out = append(out, b)
-	}
-
-	if q.Limit > 0 && len(out) > q.Limit {
-		out = out[:q.Limit]
-	}
-
-	return out
-}
-
-// matches treats an empty want as matching everything, which is how
-// index.Search treats an unset field.
-func matches(want, have []string) bool {
-	if len(want) == 0 {
-		return true
-	}
-
-	for _, w := range want {
-		if slices.Contains(have, w) {
-			return true
-		}
-	}
-
-	return false
-}
-
-func authorsOf(b *library.Book) []string {
-	out := make([]string, 0, len(b.Authors()))
-	for _, a := range b.Authors() {
-		out = append(out, a.Name)
-	}
-
-	return out
-}
-
-func seriesOf(b *library.Book) []string {
-	if !b.HasSeries() {
-		return nil
-	}
-
-	return []string{b.SeriesName()}
-}
-
-func count(books []*library.Book, values func(*library.Book) []string) []library.Facet {
-	var out []library.Facet
-
-	seen := map[string]int{}
-
-	for _, b := range books {
-		for _, v := range values(b) {
-			if i, ok := seen[v]; ok {
-				out[i].Count++
-				continue
-			}
-
-			seen[v] = len(out)
-			out = append(out, library.Facet{Name: v, Count: 1})
-		}
-	}
-
-	return out
 }

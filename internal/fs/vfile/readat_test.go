@@ -8,7 +8,6 @@ import (
 	"github.com/ramblingenzyme/go9p/proto"
 
 	"github.com/ramblingenzyme/ebookfs/internal/testing/fstest"
-	"github.com/ramblingenzyme/ebookfs/internal/testing/mock"
 	"github.com/ramblingenzyme/ebookfs/internal/testing/util"
 )
 
@@ -16,7 +15,7 @@ func newTestReadAtFile(t *testing.T, data string) *ReadAtFile {
 	t.Helper()
 	stat := NewStat(util.NewTestFS(t), "reader", 0o444)
 	raf := NewReadAtFile(stat, func() (ReaderAtCloser, error) {
-		return &mock.Reader{Reader: bytes.NewReader([]byte(data))}, nil
+		return &closeSpy{Reader: bytes.NewReader([]byte(data))}, nil
 	})
 
 	return &raf
@@ -64,7 +63,7 @@ func TestReadAtFile(t *testing.T) {
 	})
 
 	t.Run("close releases reader", func(t *testing.T) {
-		r := &mock.Reader{Reader: bytes.NewReader([]byte("data"))}
+		r := &closeSpy{Reader: bytes.NewReader([]byte("data"))}
 		stat := NewStat(util.NewTestFS(t), "reader", 0o444)
 		raf := NewReadAtFile(stat, func() (ReaderAtCloser, error) { return r, nil })
 
@@ -81,4 +80,14 @@ func TestReadAtFile(t *testing.T) {
 			t.Error("reader should be closed after Close")
 		}
 	})
+}
+
+type closeSpy struct {
+	*bytes.Reader
+	Closed bool
+}
+
+func (r *closeSpy) Close() error {
+	r.Closed = true
+	return nil
 }

@@ -8,7 +8,7 @@ import (
 	"github.com/ramblingenzyme/go9p/proto"
 
 	"github.com/ramblingenzyme/ebookfs/internal/testing/fstest"
-	"github.com/ramblingenzyme/ebookfs/internal/testing/mock"
+	"github.com/ramblingenzyme/ebookfs/internal/testing/libtest"
 	"github.com/ramblingenzyme/ebookfs/internal/testing/util"
 	"github.com/ramblingenzyme/ebookfs/pkg/library"
 )
@@ -46,13 +46,8 @@ func TestFormatStats(t *testing.T) {
 
 func TestStatsFile(t *testing.T) {
 	t.Run("reads live stats", func(t *testing.T) {
-		calls := 0
-		lib := mock.StatsReader{
-			StatsFn: func() (*library.Stats, error) {
-				calls++
-				return &library.Stats{Books: calls}, nil
-			},
-		}
+		lib := libtest.Open(t)
+		libtest.Ingest(t, lib, "First", "Author")
 		f := NewStatsFile(util.NewTestFS(t), lib)
 
 		if got := fstest.Fid(t, f, 1).Get(proto.Mode(0), 1024); !strings.Contains(got, "books: 1\n") {
@@ -60,20 +55,24 @@ func TestStatsFile(t *testing.T) {
 		}
 
 		// A second Open re-derives content, observing the updated stats.
+		libtest.Ingest(t, lib, "Second", "Author")
+
 		if got := fstest.Fid(t, f, 2).Get(proto.Mode(0), 1024); !strings.Contains(got, "books: 2\n") {
 			t.Errorf("second Read() = %q, want it to contain %q", got, "books: 2")
 		}
 	})
 
 	t.Run("stat reports length", func(t *testing.T) {
-		lib := mock.StatsReader{
-			StatsFn: func() (*library.Stats, error) {
-				return &library.Stats{Books: 7}, nil
-			},
-		}
+		lib := libtest.Open(t)
+		libtest.Ingest(t, lib, "Test", "Author")
 		f := NewStatsFile(util.NewTestFS(t), lib)
 
-		fstest.StatLength(t, f, uint64(len(formatStats(&library.Stats{Books: 7}))))
+		s, err := lib.Stats()
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		fstest.StatLength(t, f, uint64(len(formatStats(s))))
 	})
 
 	// A closed library fails Stats.

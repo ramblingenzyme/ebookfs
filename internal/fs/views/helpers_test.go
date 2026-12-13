@@ -10,7 +10,7 @@ import (
 	"github.com/ramblingenzyme/ebookfs/internal/fs/book"
 	"github.com/ramblingenzyme/ebookfs/internal/fs/registry"
 	"github.com/ramblingenzyme/ebookfs/internal/testing/fstest"
-	"github.com/ramblingenzyme/ebookfs/internal/testing/mock"
+	"github.com/ramblingenzyme/ebookfs/internal/testing/libtest"
 	"github.com/ramblingenzyme/ebookfs/internal/testing/util"
 	"github.com/ramblingenzyme/ebookfs/pkg/library"
 )
@@ -53,7 +53,7 @@ func padAt(n int) *padWidth {
 
 func newTestRegistry(t *testing.T) *registry.BookRegistry {
 	t.Helper()
-	return registry.NewBookRegistry(newTestFS(t), mock.Editor{})
+	return registry.NewBookRegistry(newTestFS(t), libtest.Open(t))
 }
 
 func removeBookFromView(t *testing.T, reg *registry.BookRegistry, view go9pfs.Dir, id int64) *book.BookDir {
@@ -90,7 +90,7 @@ func removeBookFromView(t *testing.T, reg *registry.BookRegistry, view go9pfs.Di
 func newTestSearchDir(t *testing.T, ttl time.Duration, maxHandles int) (*registry.BookRegistry, *searchDir) {
 	t.Helper()
 	f := newTestFS(t)
-	reg := registry.NewBookRegistry(f, mock.Editor{})
+	reg := registry.NewBookRegistry(f, libtest.Open(t))
 	sd := NewSearchDir(f, reg, ttl, maxHandles)
 	t.Cleanup(sd.Close)
 

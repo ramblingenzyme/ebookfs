@@ -43,8 +43,7 @@ func (s *Server) Shutdown(ctx context.Context) error {
 	return err
 }
 
-// Library is the union of what the frontend's parts declare. Nothing here
-// names *library.Library, so a test drives the tree with a fake.
+// Library is the union of what the frontend's parts declare.
 type Library interface {
 	registry.Editor
 	ctl.Library

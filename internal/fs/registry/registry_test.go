@@ -5,7 +5,7 @@ import (
 	"testing"
 
 	"github.com/ramblingenzyme/ebookfs/internal/fs/book"
-	"github.com/ramblingenzyme/ebookfs/internal/testing/mock"
+	"github.com/ramblingenzyme/ebookfs/internal/testing/libtest"
 	"github.com/ramblingenzyme/ebookfs/internal/testing/util"
 )
 
@@ -36,7 +36,7 @@ func (v *recordingView) Remove(dir *book.BookDir) {
 
 func newTestRegistry(t *testing.T) (*BookRegistry, *recordingView) {
 	t.Helper()
-	reg := NewBookRegistry(util.NewTestFS(t), mock.Editor{})
+	reg := NewBookRegistry(util.NewTestFS(t), libtest.Open(t))
 	view := &recordingView{}
 	reg.AddView(view)
 
@@ -45,7 +45,7 @@ func newTestRegistry(t *testing.T) (*BookRegistry, *recordingView) {
 
 func TestViewSubscription(t *testing.T) {
 	t.Run("added later is replayed", func(t *testing.T) {
-		reg := NewBookRegistry(util.NewTestFS(t), mock.Editor{})
+		reg := NewBookRegistry(util.NewTestFS(t), libtest.Open(t))
 		reg.Load(
 			util.MakeBook(1, "First", "Alice"),
 			util.MakeBook(2, "Second", "Bob"),

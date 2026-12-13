@@ -42,10 +42,20 @@ type Config struct {
 	ReadThreshold    float64 // fraction of the book, 0-1, that marks it "read"
 }
 
+type Library interface {
+	AddHook(library.Hook) error
+	Search(library.Query) ([]*library.Book, error)
+	Get(id int64) (*library.Book, error)
+	Content(id int64) (library.Reader, error)
+	Update(id int64, fn func(*library.Book) *library.Edits) (*library.Book, bool, error)
+	WithSidecars(id int64, fn func(*os.Root) error) error
+	ReadSidecar(id int64, name string) ([]byte, error)
+}
+
 // Server is both the HTTP frontend and a library.Hook.
 type Server struct {
 	library.HookBase
-	lib      *library.Library
+	lib      Library
 	handler  http.Handler
 	prefix   string
 	registry *docRegistry
@@ -53,7 +63,7 @@ type Server struct {
 
 // New creates a kosync server. Registering it restores the document-ID index
 // from the library's sidecars, before any request can be served.
-func New(lib *library.Library, cfg Config) (*Server, error) {
+func New(lib Library, cfg Config) (*Server, error) {
 	srv := &Server{lib: lib, registry: newDocRegistry()}
 	if err := lib.AddHook(srv); err != nil {
 		return nil, fmt.Errorf("registering kosync hook: %w", err)
@@ -65,7 +75,7 @@ func New(lib *library.Library, cfg Config) (*Server, error) {
 	return srv, nil
 }
 
-func NewHandler(lib *library.Library, registry *docRegistry, cfg Config) http.Handler {
+func NewHandler(lib Library, registry *docRegistry, cfg Config) http.Handler {
 	mux := http.NewServeMux()
 	h := newHandler(lib, registry, cfg)
 	h.registerRoutes(mux)
@@ -141,12 +151,12 @@ func logRequest(next http.Handler) http.Handler {
 }
 
 type handler struct {
-	lib      *library.Library
+	lib      Library
 	registry *docRegistry
 	cfg      Config
 }
 
-func newHandler(lib *library.Library, registry *docRegistry, cfg Config) *handler {
+func newHandler(lib Library, registry *docRegistry, cfg Config) *handler {
 	return &handler{
 		lib:      lib,
 		registry: registry,

@@ -13,7 +13,7 @@ import (
 
 	"github.com/ramblingenzyme/go9p/proto"
 
-	"github.com/ramblingenzyme/ebookfs/internal/testing/mock"
+	"github.com/ramblingenzyme/ebookfs/internal/testing/libtest"
 	"github.com/ramblingenzyme/ebookfs/internal/testing/util"
 	"github.com/ramblingenzyme/ebookfs/pkg/library"
 )
@@ -31,8 +31,8 @@ func TestWriteFileSizeLimits(t *testing.T) {
 		open  func(t *testing.T) limitedWriteFile
 	}{
 		{"coverFile", maxCoverFileSize, func(t *testing.T) limitedWriteFile {
-			b := util.MakeBook(1, "Test", "Author")
-			lib := mock.ContentReader{ContentFn: func(int64) (library.Reader, error) { return &mock.Reader{}, nil }}
+			lib := libtest.Open(t)
+			b := libtest.Ingest(t, lib, "Test", "Author")
 
 			return newCoverFile(newStat(util.NewTestFS(t), "cover.jpg", 0o644), lib, func(int64, library.Edits) (*library.Book, error) { return nil, nil }, util.Fixed(b))
 		}},

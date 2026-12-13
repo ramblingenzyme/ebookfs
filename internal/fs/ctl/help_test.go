@@ -4,7 +4,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/ramblingenzyme/ebookfs/internal/testing/mock"
+	"github.com/ramblingenzyme/ebookfs/internal/testing/libtest"
 )
 
 func TestHelpRendersEveryCommand(t *testing.T) {
@@ -32,7 +32,7 @@ func TestHelpRendersEveryCommand(t *testing.T) {
 func TestUsageMatchesTheDocumentedSignature(t *testing.T) {
 	for _, c := range commands {
 		t.Run(c.name, func(t *testing.T) {
-			got := newTestCtl(t, mock.Library{}).dispatch(c.name, make([]string, c.arity()+1))
+			got := newTestCtl(t, libtest.Open(t)).dispatch(c.name, make([]string, c.arity()+1))
 			if want := c.usage(); got != want {
 				t.Errorf("wrong-arity result = %q, want %q", got, want)
 			}

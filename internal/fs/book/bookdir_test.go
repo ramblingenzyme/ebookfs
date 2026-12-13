@@ -8,14 +8,13 @@ import (
 	"github.com/ramblingenzyme/go9p/proto"
 
 	"github.com/ramblingenzyme/ebookfs/internal/testing/fstest"
-	"github.com/ramblingenzyme/ebookfs/internal/testing/mock"
 	"github.com/ramblingenzyme/ebookfs/internal/testing/util"
 	"github.com/ramblingenzyme/ebookfs/pkg/library"
 )
 
 func newTestBookDir(t *testing.T, b *library.Book) *BookDir {
 	t.Helper()
-	return NewBookDir(util.NewTestFS(t), mock.ContentReader{}, func(int64, library.Edits) (*library.Book, error) { return nil, nil }, b)
+	return NewBookDir(util.NewTestFS(t), nil, func(int64, library.Edits) (*library.Book, error) { return nil, nil }, b)
 }
 
 func TestBookDirListing(t *testing.T) {

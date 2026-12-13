@@ -8,7 +8,7 @@ import (
 	"github.com/ramblingenzyme/go9p/proto"
 
 	"github.com/ramblingenzyme/ebookfs/internal/testing/fstest"
-	"github.com/ramblingenzyme/ebookfs/internal/testing/mock"
+	"github.com/ramblingenzyme/ebookfs/internal/testing/libtest"
 	"github.com/ramblingenzyme/ebookfs/internal/testing/util"
 	"github.com/ramblingenzyme/ebookfs/pkg/library"
 )
@@ -18,13 +18,7 @@ import (
 // tried to take the same lock.
 func TestInboxFileCloseWithParentDeadlockRegression(t *testing.T) {
 	f := util.NewTestFS(t)
-	lib := mock.Ingester{
-		IngestFn: func(_ string) (*library.Book, error) {
-			return util.MakeBook(42, "Test", "Author"), nil
-		},
-	}
-
-	dir := NewInboxDir(f, lib)
+	dir := NewInboxDir(f, libtest.Open(t))
 
 	file, err := dir.Create(f, "test.epub", 0o644, 0)
 	if err != nil {
@@ -33,7 +27,7 @@ func TestInboxFileCloseWithParentDeadlockRegression(t *testing.T) {
 
 	fid := fstest.Fid(t, file, 1)
 	fid.Open(proto.Mode(0))
-	fid.Write(0, "epub data")
+	fid.Write(0, string(util.BuildTestEpub(t, "Test", "Author")))
 
 	// This used to deadlock. Use a timeout to detect it. CloseErr is the clunk
 	// that never fails the test, which is what a goroutine can call.
@@ -82,7 +76,7 @@ func TestInboxFileOpen(t *testing.T) {
 	})
 
 	t.Run("double open rejected", func(t *testing.T) {
-		inf := NewInboxFile(util.NewTestFS(t), mock.Ingester{}, "test.epub", 0o644)
+		inf := NewInboxFile(util.NewTestFS(t), libtest.Open(t), "test.epub", 0o644)
 
 		fstest.Fid(t, inf, 1).Open(proto.Mode(0))
 
@@ -93,7 +87,7 @@ func TestInboxFileOpen(t *testing.T) {
 	})
 
 	t.Run("open with fid zero", func(t *testing.T) {
-		inf := NewInboxFile(util.NewTestFS(t), mock.Ingester{}, "test.epub", 0o644)
+		inf := NewInboxFile(util.NewTestFS(t), libtest.Open(t), "test.epub", 0o644)
 
 		// Open with fid 0, a legal fid that used to be rejected as "already open"
 		// because the check was i.fid != 0 instead of i.handle != nil.
@@ -107,7 +101,7 @@ func TestInboxFileOpen(t *testing.T) {
 	})
 
 	t.Run("write without open", func(t *testing.T) {
-		inf := NewInboxFile(util.NewTestFS(t), mock.Ingester{}, "test.epub", 0o644)
+		inf := NewInboxFile(util.NewTestFS(t), libtest.Open(t), "test.epub", 0o644)
 
 		_, err := inf.Write(1, 0, []byte("data"))
 		if err == nil {
@@ -116,33 +110,25 @@ func TestInboxFileOpen(t *testing.T) {
 	})
 
 	t.Run("close without open", func(t *testing.T) {
-		inf := NewInboxFile(util.NewTestFS(t), mock.Ingester{}, "test.epub", 0o644)
+		inf := NewInboxFile(util.NewTestFS(t), libtest.Open(t), "test.epub", 0o644)
 
 		fstest.Fid(t, inf, 1).Close()
 	})
 
 	t.Run("reopen after close", func(t *testing.T) {
-		ingestCount := 0
-		f := util.NewTestFS(t)
-		lib := mock.Ingester{
-			IngestFn: func(_ string) (*library.Book, error) {
-				ingestCount++
-				return util.MakeBook(int64(ingestCount), "Test", "Author"), nil
-			},
+		lib := libtest.Open(t)
+		inf := NewInboxFile(util.NewTestFS(t), lib, "test.epub", 0o644)
+
+		fstest.Fid(t, inf, 1).Set(proto.Mode(0), string(util.BuildTestEpub(t, "First", "Author")))
+
+		if n := books(t, lib); n != 1 {
+			t.Fatalf("expected 1 book, got %d", n)
 		}
 
-		inf := NewInboxFile(f, lib, "test.epub", 0o644)
+		fstest.Fid(t, inf, 2).Set(proto.Mode(0), string(util.BuildTestEpub(t, "Second", "Author")))
 
-		fstest.Fid(t, inf, 1).Set(proto.Mode(0), "first")
-
-		if ingestCount != 1 {
-			t.Fatalf("expected 1 ingest, got %d", ingestCount)
-		}
-
-		fstest.Fid(t, inf, 2).Set(proto.Mode(0), "second")
-
-		if ingestCount != 2 {
-			t.Errorf("expected 2 ingests, got %d", ingestCount)
+		if n := books(t, lib); n != 2 {
+			t.Errorf("expected 2 books, got %d", n)
 		}
 	})
 }
@@ -153,9 +139,7 @@ func TestInboxFileOpen(t *testing.T) {
 // the name from.
 func TestInboxCloseLeavesASameNamedUploadListed(t *testing.T) {
 	f := util.NewTestFS(t)
-	dir := NewInboxDir(f, mock.Ingester{
-		IngestFn: func(string) (*library.Book, error) { return util.MakeBook(1, "Test", "Author"), nil },
-	})
+	dir := NewInboxDir(f, libtest.Open(t))
 
 	first, err := dir.Create(f, "same.epub", 0o644, 0)
 	if err != nil {
@@ -164,7 +148,7 @@ func TestInboxCloseLeavesASameNamedUploadListed(t *testing.T) {
 
 	firstFid := fstest.Fid(t, first, 1)
 	firstFid.Open(proto.Mode(0))
-	firstFid.Write(0, "first")
+	firstFid.Write(0, string(util.BuildTestEpub(t, "First", "Author")))
 
 	second, err := dir.Create(f, "same.epub", 0o644, 0)
 	if err != nil {
@@ -178,4 +162,15 @@ func TestInboxCloseLeavesASameNamedUploadListed(t *testing.T) {
 	if got := dir.Children()["same.epub"]; got != second {
 		t.Errorf("after the first upload closed, same.epub is %v, want the second upload", got)
 	}
+}
+
+func books(t *testing.T, lib *library.Library) int {
+	t.Helper()
+
+	s, err := lib.Stats()
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	return s.Books
 }

@@ -256,6 +256,33 @@ func TestEditsSurviveARebuild(t *testing.T) {
 	}
 }
 
+// Regression: a title edit past NAME_MAX rewrote the epub, then failed the
+// directory rename with "file name too long", leaving the index stale.
+func TestEditToATitleLongerThanAFileNameMovesTheBook(t *testing.T) {
+	cfg := testConfig(t)
+	lib := openLib(t, cfg)
+	b := ingestTestEpub(t, lib, buildTestEpub(t, "Short", "Alice"))
+	long := strings.Repeat("書", 120)
+
+	updated, err := lib.Edit(b.ID(), library.Edits{Title: &long})
+	if err != nil {
+		t.Fatalf("Edit: %v", err)
+	}
+
+	if _, err := os.Stat(filepath.Join(cfg.Root, updated.Path())); err != nil {
+		t.Errorf("book not at its new path: %v", err)
+	}
+
+	got, err := lib.Get(b.ID())
+	if err != nil {
+		t.Fatalf("Get: %v", err)
+	}
+
+	if got.Title() != long || got.Path() != updated.Path() {
+		t.Errorf("index holds title %q at %q, want the edited title at %q", got.Title(), got.Path(), updated.Path())
+	}
+}
+
 func TestMissingBookIsErrBookNotFound(t *testing.T) {
 	lib := openTestLibrary(t)
 

@@ -4,6 +4,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"unicode/utf8"
 
 	"github.com/ramblingenzyme/ebookfs/internal/book"
 )
@@ -99,6 +100,37 @@ func TestLayoutKeepsEachComponentInOneDirectory(t *testing.T) {
 				t.Errorf("directory %q, want exactly two components", filepath.Dir(loc.Path))
 			}
 		})
+	}
+}
+
+// Each CJK character is three UTF-8 bytes, so 100 of them overrun NAME_MAX
+// with a cut that lands mid-character unless it backs up.
+func TestLayoutFitsEachComponentInNameMax(t *testing.T) {
+	s := layoutStore()
+	title := strings.Repeat("書", 100) + "x"
+	authors := []book.Author{{Name: strings.Repeat("작", 60)}, {Name: strings.Repeat("a", 100)}}
+
+	loc := s.Layout(authors, title, 12345, book.FormatEPUB)
+
+	for c := range strings.SplitSeq(loc.Path, string(filepath.Separator)) {
+		if len(c) > nameMax || !utf8.ValidString(c) {
+			t.Errorf("component %q: %d bytes, valid UTF-8 %v", c, len(c), utf8.ValidString(c))
+		}
+	}
+
+	if id, ok := IDFromPath(filepath.Dir(loc.Path)); !ok || id != 12345 {
+		t.Errorf("IDFromPath(%q) = (%d, %v), want 12345", filepath.Dir(loc.Path), id, ok)
+	}
+
+	if !strings.HasSuffix(loc.Path, ".epub") {
+		t.Errorf("Path %q lost its extension", loc.Path)
+	}
+}
+
+func TestFitNameKeepsANameThatFits(t *testing.T) {
+	stem := strings.Repeat("a", nameMax-len(".epub"))
+	if got := fitName(stem, ".epub"); got != stem+".epub" {
+		t.Errorf("fitName cut a %d-byte name", len(stem)+len(".epub"))
 	}
 }
 
