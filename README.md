@@ -48,10 +48,10 @@ sudo umount /mnt/ebookfs
 - **9P is the only write path**: everything below is reachable by mounting the server
 - **Metadata as files**: read/write title, authors, series, publisher, rights, subjects, contributors, tags, status, rating, cover via the filesystem
 - **Synthetic inbox**: `cp` an epub into `inbox/`; the server parses, validates, and files it atomically on close
-- **Live search**: Plan 9 clone-style API under `search/`: allocate a handle, write a query (`title:`, `author:`, `tag:`, `series:`, `status:`, `id:`, combinable with `+`), read live results back
+- **Live search**: Plan 9 clone-style API under `search/`: allocate a handle, write a query (`title:`, `author:`, `tag:`, `series:`, `subject:`, `publisher:`, `language:`, `status:`, `id:`, combinable with `+`), read live results back
 - **Bulk operations via `ctl`**: a root control file for renaming/merging authors, tags, and series, and for tagging or setting status/rating across many books at once, without a round-trip per book. `log` keeps a timestamped history of past commands and results; `help` documents every command
 - **OPDS catalog**: an optional read-only OPDS 1.2 / 2.0 feed at `/opds`, off by default, for ebook reader apps that browse, search and download over HTTP
-- **KOReader progress sync**: optional kosync-compatible server at `/sync/` for syncing reading progress with KOReader devices. Pre-provisioned credentials only (no registration), automatic status updates based on configurable thresholds, and document ID computation via partial MD5 matching KOReader's algorithm
+- **KOReader progress sync**: optional kosync-compatible server at `/sync/` for syncing reading progress with KOReader devices. Pre-provisioned credentials only (no registration), with reading status updated at configurable progress thresholds. See [docs/kosync.md](./docs/kosync.md)
 - **Zero runtime deps**: single static binary, clean ARM cross-compile, ~15 MB Docker image
 
 ## Limitations
@@ -61,10 +61,7 @@ sudo umount /mnt/ebookfs
 - Kosync supports one pre-provisioned account only; multi-user sync is not planned
 - Renaming an author does not carry third-party refinements (e.g. Calibre's alternate-script) over to the new name. Adding, removing and reordering authors keep them
 
-### Planned
-- Encapsulated backend, so `github.com/ramblingenzyme/ebookfs/pkg/library` can be used to build other frontends, e.g. an HTTP API
-
-See `rt ls` for what's outstanding, and [docs/namespace.md](./docs/namespace.md) for the served tree.
+See `ptah ls` for what's outstanding, and [docs/namespace.md](./docs/namespace.md) for the served tree.
 
 ## Install
 

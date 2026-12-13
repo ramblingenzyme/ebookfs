@@ -33,12 +33,12 @@ reflection, so they fail when any of steps 2–4 is missed.
 A field reaches `pkg/pdf` only if the format has a home for it: a standard
 property, or calibre's namespace where calibre is the de facto standard.
 
-1. **Expose it on `pdf.Metadata`** (`book.go`).
-2. **Add a row to `fields`** (`metadata.go`), naming its XMP property and
-   form, its information dictionary or catalog key if it has one, and an
-   accessor: `text` for a string, `list` for a slice, or one of its own for
-   another shape, as `series` is. Reading, change detection, cloning and
-   writing all walk that table.
+- **Expose it on `pdf.Metadata`** (`book.go`).
+- **Add a row to `fields`** (`metadata.go`), naming its XMP property and
+  form, its information dictionary or catalog key if it has one, and an
+  accessor: `text` for a string, `list` for a slice, or one of its own for
+  another shape, as `series` is. Reading, change detection, cloning and
+  writing all walk that table.
 
 The same two reflection tests in `pkg/pdf` fail when the row is missing.
 

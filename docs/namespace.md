@@ -29,6 +29,7 @@ to the library, never to a file on the server's disk of the same name.
 ├── by-author/                   ← grouped by first author name
 ├── by-series/                   ← grouped by series name
 ├── by-tag/                      ← grouped by tag
+├── by-subjects/                 ← grouped by subject
 ├── by-status/                   ← grouped by reading status
 │   ├── unread/
 │   ├── reading/

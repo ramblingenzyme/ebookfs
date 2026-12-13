@@ -89,6 +89,7 @@ Status: ToDo
 Description: The library must become its own module for third-party frontends to depend on it. Likely a nested module with a replace directive during development. Open questions: separate repository or nested go.mod in a workspace, how does its release cadence relate to the binary.
 Label: packaging
 Priority: P3
+BlockedBy: r7fm
 
 Created: Tue, 08 Dec 2026 00:08:49 +1100
 Id: rz66
@@ -232,3 +233,10 @@ Description: Wire PDF and CBZ parsers into the library ingestion path, register 
 Label: library
 BlockedBy: uuvc
 BlockedBy: kd2s
+
+Created: Sun, 13 Dec 2026 13:22:34 +1100
+Id: r7fm
+Title: Library owns its domain model
+Status: ToDo
+Priority: P3
+Description: The library still borrows its book model from the application's internal packages, so it carries a lint exception for that import. Move the model under the library so the exception can go.

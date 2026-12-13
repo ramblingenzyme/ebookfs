@@ -3,10 +3,11 @@
 ## Where things live
 
 - `main.go` — entry point
+- `cmd/` — standalone tools: `opf`
 - `internal/` — app code: `atomicfs`, `book` (+ `edits`), `config`, `frontend`, `fs`, `identifier`, `kosync`, `opds`, `testing` (shared test helpers), `util`, `xml`
 - `pkg/epub/` — public EPUB parsing library (`README.md`); `internal/` holds `content`, `ncx`, `ocf`, `opf`, `xml`
 - `pkg/pdf/` — public PDF metadata library (`README.md`); `internal/` holds `cos` (objects, filters, text strings), `xref` (file structure, incremental updates), `xmp`
-- `pkg/library/` — library management (config, concurrency); `internal/` holds `drift`, `epub`, `fsutil`, `index`, `reconcile`, `store`
+- `pkg/library/` — library management (config, concurrency); `internal/` holds `drift`, `epub`, `formats`, `fsutil`, `index`, `reconcile`, `store`
 - `docs/` — `adding-a-field.md`, `deployment.md`, `kosync.md`, `namespace.md`, `security.md`
 - `adrs/` — architecture decision records
 - `config.toml` — runtime config; `configs/config.example.toml` is the template

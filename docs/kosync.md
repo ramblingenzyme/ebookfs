@@ -2,14 +2,7 @@
 
 Kosync is a progress synchronization protocol used by KOReader to sync reading positions across devices. ebookfs implements a kosync-compatible server that integrates with your library to automatically track reading progress and update book statuses.
 
-## Overview
-
-When enabled, ebookfs provides a kosync server at `/sync/` that allows KOReader devices to:
-- Sync reading progress (current position and percentage)
-- Automatically update book statuses based on reading progress
-- Resume reading from the last position across devices
-
-The implementation stores progress data in per-book sidecars and keeps an in-memory index of document IDs to book IDs, rebuilt from the sidecars at every startup.
+When enabled, the server listens at `/sync/`.
 
 ## Configuration
 
@@ -42,27 +35,15 @@ ebookfs automatically updates book statuses based on reading progress:
 
 Status transitions are one-way: once a book is marked "read", it will not be downgraded to "reading" or "unread" even if progress decreases.
 
-## Storage Layout
+## Storage
 
-Kosync data is stored in one location:
+Each book's document IDs and current progress live in a sidecar at `{library_root}/{author}/{title} ({id})/.sidecar/kosync.json`.
 
-1. **Per-book sidecars**: `{library_root}/{author}/{title} ({id})/.sidecar/kosync.json`
-   - Contains the document ID(s) and current progress
-   - Document IDs are computed using a partial MD5 algorithm matching KOReader's specification
-
-The document-ID to book-ID index used for lookup is a separate in-memory map, not persisted anywhere.
-
-## Index Recovery
-
-The index is rebuilt from the sidecars at every startup. That scan costs one small read per book, which is why the index is not persisted — a second copy of the document IDs would drift from the sidecars it derives from. If startup restore ever becomes slow at a large library, a persisted snapshot of the index is the upgrade path. During the rebuild:
-- All books in the library are scanned
-- Each book's kosync sidecar is read to extract document IDs
-- Books without a sidecar get one created (the document ID is computed from the epub)
-- Books with corrupt sidecars are skipped and logged as errors. The file is left untouched, so its progress can still be recovered by hand
+The map from document ID to book is held in memory and rebuilt from the sidecars at every startup, at one small read per book. Persisting it would give the document IDs a second copy to drift from the sidecars. During the rebuild:
+- A book without a sidecar gets one, with the document ID computed from the epub
+- A book with a corrupt sidecar is skipped and logged as an error. The file is left untouched, so its progress can still be recovered by hand
 
 ## Protocol Compatibility
-
-The implementation follows the kosync protocol specification:
 
 - **Endpoints**: `/sync/healthcheck`, `/sync/users/auth`, `/sync/syncs/progress`
 - **Authentication**: HTTP headers `X-Auth-User` and `X-Auth-Key`
@@ -96,10 +77,7 @@ The book's stored progress is lost, and the device's next sync stores it again. 
 
 ### Corrupt sidecar
 
-If a sidecar becomes corrupted:
-1. The book is skipped during index restore, with an error logged
-2. Progress for that book does not sync until the sidecar is fixed
-3. To start over, delete the sidecar and restart, as for a document ID mismatch. The progress it held is lost
+The book's progress does not sync until the sidecar is fixed. To start over, delete it and restart, as for a document ID mismatch. The progress it held is lost.
 
 ## Limitations
 

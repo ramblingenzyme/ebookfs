@@ -67,7 +67,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Removed
 
-- **The `reader/` view and kepub conversion.** Use the OPDS catalog instead. Remove the `[reader]` config section, and delete the kepub cache directory. See ADR-001.
+- **The `reader/` view and kepub conversion.** Use the OPDS catalog instead. Remove the `[reader]` config section, and delete the kepub cache directory. See [ADR 0028](./adrs/0028-remove-reader-view.md).
 
 - **`ctl reindex`.** Use `--reindex` at startup.
 
@@ -83,12 +83,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   ```
   Title matches in `ctl` are exact (not substring), so a mutating command can only reach the book the operator named. The `help` file documents the full syntax.
 - **Query.Order, Query.Limit, Query.ExactTitles.** `Query` gains `Order` (sort by title, date added, date modified, rating, or pubdate), `Limit` (cap result count), and `ExactTitles` (exact match instead of substring, used by `ctl` to prevent accidental edits).
-- **store.Update.** A dedicated method for updating a book's files, separate from `Ingest`.
 - **HasSeries and SeriesName helpers.** Simplify nil checks on series fields.
 - **Calibre sort_title field support.** Can now read and write Calibre's sort_title metadata field.
 - **NCX sync for author and title edits.** When editing author or title fields, the NCX (navigation control file) is now synchronized to keep the table of contents consistent.
 - **Cover dimensions on edit.** Support for setting cover image dimensions when editing cover metadata.
-- **Slot abstraction for etree updates.** Field setters now use a slot abstraction that pushes etree updates out of individual field handlers, making the edit path more uniform.
 
 ### Changed
 
@@ -104,12 +102,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Library.Query(model.Filter).** Replaced by `Library.Search(model.Query)`.
 - **Query.Recent.** Replaced by `Query.Order`, which generalises "recent books" to any ordering.
 - **epub.Book.** Code uses `model.Bib` directly, eliminating a redundant type.
-- **Dead code.** Simplifications across the codebase, including unused filters, redundant conversions, and obsolete comments.
 
 ### Fixed
 
 - **sql.ErrNoRows no longer leaks out of the library package.** Internal lookup misses are handled before crossing the library boundary, so callers see clean errors.
-- **Removed unneeded in-memory filters from renameTag and renameSeries.** These commands now rely on the database query to return only matching books, avoiding redundant filtering.
 - **Cover image detection fixed.** Cover images are now correctly detected and handled during edits.
 - **DC prefix for title ensured.** Title elements now properly use the Dublin Core prefix.
 - **Duplicate dc:title elements removed.** When setting a title, any other `<dc:title>` elements in the OPF are now removed, preventing duplicate titles.

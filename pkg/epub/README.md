@@ -89,4 +89,4 @@ Subjects are repeatable and can carry refinements (authority/term) in EPUB 3. Wh
 
 ### Contributor reconciliation
 
-Contributors are reconciled by name, similar to authors. Matching contributors are reused (preserving their role and file-as refinements), unmatched contributors are removed, and new contributors get new elements.
+Contributors are reconciled by name. Matching contributors are reused (preserving their role and file-as refinements), unmatched contributors are removed, and new contributors get new elements.
