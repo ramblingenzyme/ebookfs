@@ -5,6 +5,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/ramblingenzyme/ebookfs/internal/book"
 	"github.com/ramblingenzyme/ebookfs/internal/util/naming"
@@ -13,13 +14,6 @@ import (
 // Layout is the single source of the naming convention, and ingest and move
 // both lay books down through it. Only File.Path is set, relative to the
 // library root; the Store resolves it when it touches the filesystem.
-//
-// ponytail: neither component is capped at NAME_MAX's 255 bytes, so a
-// 90-character CJK title or a long author list fails ingest with "file name
-// too long". An edit that lengthens a title fails after the file is rewritten,
-// which leaves the index stale until the next startup. naming.ForFAT has the
-// same gap for the export filename. Truncate each component on a rune
-// boundary, keeping the " (id)" and extension suffixes, once a real book hits it.
 func (s *Store) Layout(authors []book.Author, title string, id int64, format book.Format) book.File {
 	libPath := canonicalDir(authors, title, id)
 	filename := bookFilename(authors, title, format)
@@ -35,21 +29,42 @@ func bookFilename(authors []book.Author, title string, format book.Format) strin
 	ext := format.Extension()
 
 	if len(authors) == 0 {
-		return fatTitle + ext
+		return fitName(fatTitle, ext)
 	}
 
-	return fmt.Sprintf("%s - %s%s", fatTitle, naming.ForFAT(book.JoinAuthors(authors, book.AuthorSep)), ext)
+	return fitName(fatTitle+" - "+naming.ForFAT(book.JoinAuthors(authors, book.AuthorSep)), ext)
 }
 
 func authorDirName(authors []book.Author) string {
-	return naming.PathSafe(book.JoinAuthors(authors, book.AuthorSep))
+	return fitName(naming.PathSafe(book.JoinAuthors(authors, book.AuthorSep)), "")
 }
 
 // Both components are made path-safe, since a '/' in a title or an author name
 // would otherwise split one directory into two. bookFilename does its own,
 // stricter pass for the file itself.
 func canonicalDir(authors []book.Author, title string, id int64) string {
-	return filepath.Join(authorDirName(authors), fmt.Sprintf("%s (%d)", naming.PathSafe(title), id))
+	return filepath.Join(authorDirName(authors), fitName(naming.PathSafe(title), fmt.Sprintf(" (%d)", id)))
+}
+
+// nameMax is Linux's NAME_MAX. A byte cap also satisfies FAT's 255 UTF-16
+// units, since no character takes more units than UTF-8 bytes.
+const nameMax = 255
+
+// fitName cuts stem on a rune boundary so stem+suffix fits in nameMax bytes.
+// An edit that lengthens a name past the cap would otherwise fail its rename
+// after the book file is already rewritten, leaving the index stale until the
+// next startup.
+func fitName(stem, suffix string) string {
+	room := nameMax - len(suffix)
+	if len(stem) <= room {
+		return stem + suffix
+	}
+
+	for !utf8.RuneStart(stem[room]) {
+		room--
+	}
+
+	return strings.TrimRight(stem[:room], " .") + suffix
 }
 
 // IDFromPath reads the " (id)" suffix canonicalDir writes. Every layout this
