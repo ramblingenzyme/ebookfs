@@ -12,7 +12,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/ramblingenzyme/ebookfs/internal/book"
 	"github.com/ramblingenzyme/ebookfs/pkg/library"
 )
 
@@ -329,11 +328,11 @@ func (h *handler) updateBookStatus(bookID int64, percentage float64) error {
 
 	switch {
 	case percentage >= h.cfg.ReadThreshold:
-		targetStatus = book.StatusRead
+		targetStatus = library.StatusRead
 	case percentage >= h.cfg.ReadingThreshold:
-		targetStatus = book.StatusReading
+		targetStatus = library.StatusReading
 	default:
-		targetStatus = book.StatusUnread
+		targetStatus = library.StatusUnread
 	}
 
 	_, changed, err := h.lib.Update(bookID, func(b *library.Book) *library.Edits {
@@ -345,12 +344,12 @@ func (h *handler) updateBookStatus(bookID int64, percentage float64) error {
 		}
 		// A PUT below reading_threshold also comes from a book reopened at its
 		// start, so obeying it would reset a book mid-read to unread.
-		if targetStatus == book.StatusUnread {
+		if targetStatus == library.StatusUnread {
 			return nil
 		}
 		// Rereading a finished book sends low percentages again, and would
 		// otherwise demote it to reading.
-		if current == book.StatusRead {
+		if current == library.StatusRead {
 			return nil
 		}
 
