@@ -9,7 +9,8 @@ import (
 	"github.com/BurntSushi/toml"
 
 	"github.com/ramblingenzyme/ebookfs/internal/atomicfs"
-	"github.com/ramblingenzyme/ebookfs/internal/book"
+	"github.com/ramblingenzyme/ebookfs/internal/util/sliceutil"
+	"github.com/ramblingenzyme/ebookfs/pkg/library/internal/book"
 )
 
 // metaFilename reaches the filesystem only through metaPath, so a rename is a
@@ -45,7 +46,7 @@ func readMeta(path string) (*book.Meta, error) {
 
 	canonicalizeMeta(meta)
 	// The file is hand-editable, and the index keys tags on (book, tag).
-	meta.Tags = book.FirstOf(meta.Tags, func(t string) string { return t })
+	meta.Tags = sliceutil.FirstOf(meta.Tags, func(t string) string { return t })
 
 	return meta, nil
 }

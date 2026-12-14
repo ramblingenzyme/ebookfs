@@ -1,8 +1,8 @@
 package epub
 
 import (
-	"github.com/ramblingenzyme/ebookfs/internal/book"
 	epubfile "github.com/ramblingenzyme/ebookfs/pkg/epub"
+	"github.com/ramblingenzyme/ebookfs/pkg/library/internal/book"
 )
 
 // Rewrite applies e to the epub at epubPath and returns the book's metadata

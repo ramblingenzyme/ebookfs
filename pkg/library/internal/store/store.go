@@ -15,7 +15,7 @@ import (
 	"syscall"
 
 	"github.com/ramblingenzyme/ebookfs/internal/atomicfs"
-	"github.com/ramblingenzyme/ebookfs/internal/book"
+	"github.com/ramblingenzyme/ebookfs/pkg/library/internal/book"
 	"github.com/ramblingenzyme/ebookfs/pkg/library/internal/drift"
 )
 

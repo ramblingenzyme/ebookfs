@@ -7,8 +7,8 @@ import (
 	"strings"
 	"unicode/utf8"
 
-	"github.com/ramblingenzyme/ebookfs/internal/book"
 	"github.com/ramblingenzyme/ebookfs/internal/util/naming"
+	"github.com/ramblingenzyme/ebookfs/pkg/library/internal/book"
 )
 
 // Layout is the single source of the naming convention, and ingest and move
