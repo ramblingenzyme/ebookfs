@@ -60,7 +60,7 @@ func Open(p string) (_ *Book, err error) {
 	}()
 
 	if size := f.Size(f.PackagePath()); size > maxPackageSize {
-		return nil, fmt.Errorf("package document declares %d bytes, over the %d-byte limit", size, maxPackageSize)
+		return nil, fmt.Errorf("%w: package document declares %d bytes, over the %d-byte limit", ErrTooLarge, size, maxPackageSize)
 	}
 
 	raw, err := f.ReadEntry(f.PackagePath())

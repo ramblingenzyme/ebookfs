@@ -9,7 +9,6 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
-	"strings"
 	"testing"
 
 	"github.com/ramblingenzyme/ebookfs/internal/testing/epubtest"
@@ -574,12 +573,12 @@ func TestReadRefusesAnEntryOverTheCap(t *testing.T) {
 
 	b := open(t, epubtest.WriteEpub(t, entries))
 
-	if _, err := b.Cover(); err == nil || !strings.Contains(err.Error(), "over the") {
+	if _, err := b.Cover(); !errors.Is(err, epub.ErrTooLarge) {
 		t.Errorf("Cover() err = %v, want the size limit", err)
 	}
 
-	if _, err := b.ReadEntry("OEBPS/cover.jpg"); err == nil {
-		t.Error("ReadEntry read an entry over the cap")
+	if _, err := b.ReadEntry("OEBPS/cover.jpg"); !errors.Is(err, epub.ErrTooLarge) {
+		t.Errorf("ReadEntry err = %v, want ErrTooLarge", err)
 	}
 }
 
@@ -596,7 +595,7 @@ func TestOpenRefusesAMimetypeOverTheCap(t *testing.T) {
 		}
 	}
 
-	if _, err := parse(t, epubtest.WriteEpub(t, entries)); err == nil || !strings.Contains(err.Error(), "over the") {
+	if _, err := parse(t, epubtest.WriteEpub(t, entries)); !errors.Is(err, epub.ErrTooLarge) {
 		t.Errorf("Open err = %v, want the size limit", err)
 	}
 }

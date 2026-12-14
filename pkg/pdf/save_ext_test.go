@@ -2,6 +2,7 @@ package pdf_test
 
 import (
 	"bytes"
+	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -277,7 +278,7 @@ func TestSaveRefusesASignedOrCertifiedPDF(t *testing.T) {
 			path := pdftest.Build(t, pdftest.Doc{Info: map[string]string{"Title": "(T)"}, Catalog: catalog, Objects: []string{"3"}})
 			before := read(t, path)
 
-			if err := save(t, path, func(b *pdf.Book) { b.Title = "New" }); err == nil || !strings.Contains(err.Error(), "refusing") {
+			if err := save(t, path, func(b *pdf.Book) { b.Title = "New" }); !errors.Is(err, pdf.ErrUneditable) {
 				t.Errorf("Save err = %v, want a refusal", err)
 			}
 
@@ -292,7 +293,7 @@ func TestSaveRefusesASignedOrCertifiedPDF(t *testing.T) {
 func TestSaveRefusesToReplaceAnUnparseablePacket(t *testing.T) {
 	path := pdftest.Build(t, pdftest.Doc{XMP: "<x:xmpmeta><unclosed>"})
 
-	if err := save(t, path, func(b *pdf.Book) { b.Title = "New" }); err == nil || !strings.Contains(err.Error(), "refusing") {
+	if err := save(t, path, func(b *pdf.Book) { b.Title = "New" }); !errors.Is(err, pdf.ErrUneditable) {
 		t.Errorf("Save err = %v, want a refusal", err)
 	}
 }
@@ -317,7 +318,7 @@ func TestSaveRefusesAnUnrepresentableCharacter(t *testing.T) {
 					f.SetString(bad)
 				}
 			})
-			if err == nil || !strings.Contains(err.Error(), "XML 1.0") {
+			if !errors.Is(err, pdf.ErrInvalidValue) || !strings.Contains(err.Error(), "XML 1.0") {
 				t.Errorf("Save err = %v, want the XML 1.0 refusal", err)
 			}
 

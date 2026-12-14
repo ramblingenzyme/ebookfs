@@ -2,6 +2,7 @@ package epub_test
 
 import (
 	"bytes"
+	"errors"
 	"maps"
 	"slices"
 	"strings"
@@ -16,7 +17,7 @@ func TestOpenRefusesAnOversizedPackageDocument(t *testing.T) {
 	padding := "\n<!--" + strings.Repeat(" ", 17<<20) + "-->"
 	path := epubtest.Build(t, epubtest.OPF3+epubtest.PackageDoc(padding))
 
-	if _, err := parse(t, path); err == nil || !strings.Contains(err.Error(), "limit") {
+	if _, err := parse(t, path); !errors.Is(err, epub.ErrTooLarge) {
 		t.Fatalf("Open err = %v, want the package document refused for its size", err)
 	}
 }

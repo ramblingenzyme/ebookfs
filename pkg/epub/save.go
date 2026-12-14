@@ -23,9 +23,17 @@ import (
 	"github.com/ramblingenzyme/ebookfs/pkg/epub/internal/opf"
 )
 
-// ErrNoCover is returned by Cover and SetCover when the book has no cover
-// image.
-var ErrNoCover = errors.New("no cover in epub")
+var (
+	// ErrNoCover is returned by Cover and SetCover when the book has no cover
+	// image.
+	ErrNoCover = errors.New("no cover in epub")
+	// ErrUneditable wraps a refusal the file itself causes, such as a
+	// signature or an encrypted entry. No value the caller passes avoids it.
+	ErrUneditable = errors.New("refusing to edit")
+	// ErrInvalidValue wraps a refusal of a value the caller passed, such as a
+	// character XML 1.0 cannot represent. A different value can succeed.
+	ErrInvalidValue = errors.New("value cannot be written")
+)
 
 // SetCover replaces the cover image at the next Save. The new image is written
 // over the existing cover entry, since the manifest keeps pointing at it. So
@@ -38,16 +46,16 @@ func (b *Book) SetCover(img []byte) error {
 
 	want := coverFormat(b.coverPath)
 	if want == "" {
-		return fmt.Errorf("cover format not replaceable in place: %s", b.coverPath)
+		return fmt.Errorf("%w: cover format not replaceable in place: %s", ErrUneditable, b.coverPath)
 	}
 
 	_, got, err := image.DecodeConfig(bytes.NewReader(img))
 	if err != nil {
-		return fmt.Errorf("cover data is not a valid PNG or JPEG image: %w", err)
+		return fmt.Errorf("%w: cover data is not a valid PNG or JPEG image: %w", ErrInvalidValue, err)
 	}
 
 	if got != want {
-		return fmt.Errorf("cover image is %s but the epub's cover entry %q is %s; a matching format is required (no transcoding)", got, b.coverPath, want)
+		return fmt.Errorf("%w: cover image is %s but the epub's cover entry %q is %s; a matching format is required (no transcoding)", ErrInvalidValue, got, b.coverPath, want)
 	}
 
 	if !b.has(b.coverPath) {
@@ -95,7 +103,7 @@ func (b *Book) Save() error {
 func (b *Book) stage() (map[string][]byte, error) {
 	// Refused whatever the edit touches; adrs/0023-refuse-signed-epub.md says why.
 	if b.has(ocf.SignaturesPath) {
-		return nil, fmt.Errorf("refusing to edit: the epub is signed (%s) and an edit would invalidate the signature", ocf.SignaturesPath)
+		return nil, fmt.Errorf("%w: the epub is signed (%s) and an edit would invalidate the signature", ErrUneditable, ocf.SignaturesPath)
 	}
 
 	enc, err := b.a.readEncryption()
@@ -122,7 +130,7 @@ func (b *Book) stage() (map[string][]byte, error) {
 // stageCover replaces the cover image and refits the page that shows it.
 func (b *Book) stageCover(enc *ocf.EncryptionInfo, replace map[string][]byte) error {
 	if enc.IsEncrypted(b.coverPath) {
-		return fmt.Errorf("refusing to replace encrypted cover: %s", b.coverPath)
+		return fmt.Errorf("%w: cover %s is encrypted", ErrUneditable, b.coverPath)
 	}
 
 	replace[b.coverPath] = b.cover
@@ -143,7 +151,7 @@ func (b *Book) stageMetadata(enc *ocf.EncryptionInfo, m moved, replace map[strin
 	}
 
 	if enc.IsEncrypted(b.PackagePath()) {
-		return fmt.Errorf("refusing to edit: package document %q is encrypted", b.PackagePath())
+		return fmt.Errorf("%w: package document %q is encrypted", ErrUneditable, b.PackagePath())
 	}
 
 	out, err := b.pkg.Apply(func(d *opf.Package) { b.write(d, m) })
@@ -184,7 +192,7 @@ func (b *Book) representable(m moved) error {
 
 		for _, v := range f.values {
 			if !xml.Representable(v) {
-				return fmt.Errorf("refusing to edit: %s %q holds a character XML 1.0 cannot represent", f.field, v)
+				return fmt.Errorf("%w: %s %q holds a character XML 1.0 cannot represent", ErrInvalidValue, f.field, v)
 			}
 		}
 	}

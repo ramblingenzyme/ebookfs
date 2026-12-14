@@ -19,6 +19,16 @@ import (
 // os.CreateTemp form. A crash during Save leaves one behind.
 const SaveTempPattern = ".pdf-save-*.tmp"
 
+var (
+	// ErrUneditable wraps a refusal the file itself causes, such as a
+	// signature or an XMP packet that cannot be parsed. No value the caller
+	// sets avoids it.
+	ErrUneditable = errors.New("refusing to edit")
+	// ErrInvalidValue wraps a refusal of a value the caller set, such as a
+	// character XML 1.0 cannot represent. A different value can succeed.
+	ErrInvalidValue = errors.New("value cannot be written")
+)
+
 // Save writes the fields that changed since Open. If nothing changed, the file
 // is not touched, and no modification date is updated.
 //
@@ -61,7 +71,7 @@ func (b *Book) stage(now time.Time) (*xref.Update, error) {
 	}
 
 	if b.src.packetErr != nil {
-		return nil, fmt.Errorf("refusing to edit: rewriting the metadata stream would lose what it holds: %w", b.src.packetErr)
+		return nil, fmt.Errorf("%w: rewriting the metadata stream would lose what it holds: %w", ErrUneditable, b.src.packetErr)
 	}
 
 	props, err := b.src.packet.properties(&b.Metadata)
@@ -98,7 +108,7 @@ func (b *Book) stage(now time.Time) (*xref.Update, error) {
 // forbid the change outright.
 func (b *Book) refuseSigned() error {
 	if _, ok := b.src.catalog.d["Perms"]; ok {
-		return errors.New("refusing to edit: the pdf is certified (catalog Perms) and an edit would void it")
+		return fmt.Errorf("%w: the pdf is certified (catalog Perms) and an edit would void it", ErrUneditable)
 	}
 
 	o, err := b.x.Resolve(b.src.catalog.d["AcroForm"])
@@ -114,7 +124,7 @@ func (b *Book) refuseSigned() error {
 	}
 
 	if flags, _ := cos.Int(sigFlags); flags&1 != 0 {
-		return errors.New("refusing to edit: the pdf is signed (AcroForm SigFlags) and an edit would show it as changed after signing")
+		return fmt.Errorf("%w: the pdf is signed (AcroForm SigFlags) and an edit would show it as changed after signing", ErrUneditable)
 	}
 
 	return nil

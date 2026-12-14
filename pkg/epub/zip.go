@@ -16,6 +16,9 @@ var (
 	ErrNoRootfile      = errors.New("no package rootfile declared in container")
 	ErrRootfileMissing = errors.New("declared package rootfile not found in archive")
 	ErrNotEpub         = errors.New("not a valid epub")
+	// ErrTooLarge wraps a refusal to read an entry whose declared size is over
+	// a limit. The README lists the limits.
+	ErrTooLarge = errors.New("too large")
 )
 
 const (
@@ -93,7 +96,7 @@ const maxEntrySize = 32 << 20
 // maxEntrySize. A direct Open would bypass the cap.
 func openEntry(f *zip.File) (io.ReadCloser, error) {
 	if f.UncompressedSize64 > maxEntrySize {
-		return nil, fmt.Errorf("entry %s declares %d bytes, over the %d-byte limit", f.Name, f.UncompressedSize64, maxEntrySize)
+		return nil, fmt.Errorf("%w: entry %s declares %d bytes, over the %d-byte limit", ErrTooLarge, f.Name, f.UncompressedSize64, maxEntrySize)
 	}
 
 	return f.Open()

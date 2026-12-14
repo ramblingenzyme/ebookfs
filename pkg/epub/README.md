@@ -51,9 +51,15 @@ When writing metadata changes, the package preserves:
 The package refuses to edit:
 - Signed EPUBs (would invalidate the signature)
 - Encrypted entries (would corrupt them)
+- A cover entry in a format other than JPEG or PNG, which `SetCover` cannot
+  replace in place
 - A changed field holding a character XML 1.0 cannot represent, such as a
   control character other than tab, newline or carriage return (would leave a
   package document strict readers reject)
+- Cover data that is not a JPEG or PNG, or not in the cover entry's format
+
+The first three wrap `ErrUneditable`, since no value avoids them. The last two
+wrap `ErrInvalidValue`, since a different value can succeed.
 
 `Save` builds the new file beside the original and renames it into place, so a
 failed save leaves the original unchanged. A crash mid-save can leave the
@@ -71,6 +77,8 @@ inflate to gigabytes. Two limits bound what the package holds in memory:
   package document. `Save` fails on an oversized `META-INF/encryption.xml`.
 - `Open` refuses a package document over 16 MiB, since parsing it costs several
   times its size.
+
+Either refusal wraps `ErrTooLarge`.
 
 ## Simplifications
 

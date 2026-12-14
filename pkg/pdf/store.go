@@ -131,7 +131,7 @@ func (s xmpStore) properties(m *Metadata) ([]xmp.Property, error) {
 
 		for _, v := range want {
 			if !internalxml.Representable(v) {
-				return nil, fmt.Errorf("refusing to edit: %s %q holds a character XML 1.0 cannot represent", f.name, v)
+				return nil, fmt.Errorf("%w: %s %q holds a character XML 1.0 cannot represent", ErrInvalidValue, f.name, v)
 			}
 		}
 

@@ -1210,8 +1210,8 @@ func TestSaveRefusesEncryptedOPF(t *testing.T) {
 	enc := epubtest.EncryptionXML(epubtest.AES256, "OEBPS/content.opf")
 	path := epubtest.WriteEpub(t, epubtest.BaseEntries(epubtest.OPF3, epubtest.Entry{Name: "META-INF/encryption.xml", Data: []byte(enc)}))
 
-	if _, err := save(t, path, func(b *epub.Book) { b.Title = "Hack" }); err == nil {
-		t.Fatal("expected refusal on encrypted OPF, got nil")
+	if _, err := save(t, path, func(b *epub.Book) { b.Title = "Hack" }); !errors.Is(err, epub.ErrUneditable) {
+		t.Fatalf("err = %v, want ErrUneditable", err)
 	}
 }
 
@@ -1230,8 +1230,8 @@ func TestSaveRefusesEncryptedOPFDeclaredAsAURL(t *testing.T) {
 		{Name: "OEBPS/chapter1.xhtml", Data: epubtest.ChapterBytes},
 	})
 
-	if _, err := save(t, path, func(b *epub.Book) { b.Title = "Hack" }); err == nil {
-		t.Fatal("edited an encrypted package document declared with a percent-encoded URI")
+	if _, err := save(t, path, func(b *epub.Book) { b.Title = "Hack" }); !errors.Is(err, epub.ErrUneditable) {
+		t.Fatalf("err = %v, want ErrUneditable for a package document declared with a percent-encoded URI", err)
 	}
 }
 
@@ -1251,8 +1251,8 @@ func TestSaveRefusesEncryptedEntryNamedLiterally(t *testing.T) {
 		{Name: "OEBPS/chapter1.xhtml", Data: epubtest.ChapterBytes},
 	})
 
-	if _, err := save(t, path, func(b *epub.Book) { b.Title = "Hack" }); err == nil {
-		t.Fatal("edited an encrypted package document whose URI was written literally")
+	if _, err := save(t, path, func(b *epub.Book) { b.Title = "Hack" }); !errors.Is(err, epub.ErrUneditable) {
+		t.Fatalf("err = %v, want ErrUneditable for a package document whose URI was written literally", err)
 	}
 }
 
@@ -1287,8 +1287,8 @@ func TestSetCoverRefusesEncrypted(t *testing.T) {
 	enc := epubtest.EncryptionXML(epubtest.AES256, "OEBPS/cover.jpg")
 	path := epubtest.WriteEpub(t, epubtest.BaseEntries(epubtest.OPF3, epubtest.Entry{Name: "META-INF/encryption.xml", Data: []byte(enc)}))
 
-	if err := setCover(t, path, tinyJPEG(t)); err == nil {
-		t.Fatal("expected refusal on encrypted cover, got nil")
+	if err := setCover(t, path, tinyJPEG(t)); !errors.Is(err, epub.ErrUneditable) {
+		t.Fatalf("err = %v, want ErrUneditable", err)
 	}
 }
 
@@ -1311,7 +1311,7 @@ func TestSetCoverRefusesAGIFEntry(t *testing.T) {
 	}
 
 	err := setCover(t, path, img.Bytes())
-	if err == nil || !strings.Contains(err.Error(), "not replaceable in place") {
+	if !errors.Is(err, epub.ErrUneditable) || !strings.Contains(err.Error(), "not replaceable in place") {
 		t.Fatalf("err = %v, want the GIF entry refused as not replaceable in place", err)
 	}
 }
@@ -1323,8 +1323,8 @@ func TestSetCoverRejectsNonImage(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			path := epubtest.WriteEpub(t, epubtest.BaseEntries(epubtest.OPF3))
-			if err := setCover(t, path, []byte(tc.data)); err == nil {
-				t.Fatal("expected rejection of non-image cover data, got nil")
+			if err := setCover(t, path, []byte(tc.data)); !errors.Is(err, epub.ErrInvalidValue) {
+				t.Fatalf("err = %v, want ErrInvalidValue", err)
 			}
 		})
 	}
@@ -1339,8 +1339,8 @@ func TestSetCoverWithNoCoverIsErrNoCover(t *testing.T) {
 
 func TestSetCoverRejectsFormatMismatch(t *testing.T) {
 	path := epubtest.WriteEpub(t, epubtest.BaseEntries(epubtest.OPF3))
-	if err := setCover(t, path, tinyPNG(t)); err == nil {
-		t.Fatal("expected rejection of PNG bytes into a .jpg cover entry, got nil")
+	if err := setCover(t, path, tinyPNG(t)); !errors.Is(err, epub.ErrInvalidValue) {
+		t.Fatalf("err = %v, want ErrInvalidValue for PNG bytes into a .jpg cover entry", err)
 	}
 }
 
@@ -1888,8 +1888,8 @@ func TestRefusesToEditASignedEpub(t *testing.T) {
 				t.Fatalf("SetCover: %v", coverErr)
 			}
 
-			if err == nil {
-				t.Fatal("expected a refusal")
+			if !errors.Is(err, epub.ErrUneditable) {
+				t.Fatalf("err = %v, want ErrUneditable", err)
 			}
 		})
 	}
@@ -2122,7 +2122,7 @@ func TestSaveRefusesAnUnrepresentableCharacter(t *testing.T) {
 				_, err = save(t, path, func(b *epub.Book) {
 					reflect.ValueOf(&b.Metadata).Elem().Field(i).Set(value)
 				})
-				if err == nil || !strings.Contains(err.Error(), "XML 1.0") {
+				if !errors.Is(err, epub.ErrInvalidValue) || !strings.Contains(err.Error(), "XML 1.0") {
 					t.Errorf("Save err = %v, want the XML 1.0 refusal", err)
 				}
 

@@ -105,6 +105,9 @@ The package refuses to edit:
   represent, such as a control character other than tab, newline or carriage
   return. This includes an unchanged field being synced from the dictionary.
 
+The first two wrap `ErrUneditable`, since no value avoids them. The last wraps
+`ErrInvalidValue`, since a different value can succeed.
+
 `Save` builds the new file beside the original, reopens it to check that it
 reads back the `Book`'s metadata, and renames it into place with the
 original's permissions. A failed save leaves the original unchanged. A crash
