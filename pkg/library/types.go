@@ -47,6 +47,13 @@ const FormatEPUB = book.FormatEPUB
 // Reader is an open book file. It shows the book as it was when opened.
 type Reader = formats.Reader
 
+const (
+	StatusUnread    = book.StatusUnread
+	StatusReading   = book.StatusReading
+	StatusRead      = book.StatusRead
+	StatusAbandoned = book.StatusAbandoned
+)
+
 // StatusList renders the reading statuses, so a validation error and the ctl
 // help name the same set.
 var StatusList = book.StatusList
