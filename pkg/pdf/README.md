@@ -95,18 +95,17 @@ rewritten objects:
   already matches is not rewritten, so its other languages and later items
   survive. Changing the first item replaces the whole property.
 
-The package refuses to edit:
+The package refuses to edit these files, with `ErrUneditable`:
 - Signed documents (`AcroForm` `SigFlags` bit 1) and certified ones (catalog
   `Perms`). An update would leave the signature's bytes intact, but
   validators would report the document as changed after signing.
 - A file whose XMP packet cannot be decoded or parsed, since replacing it
   would lose what it holds
+
+It refuses these values, with `ErrInvalidValue`:
 - A field, about to be written to XMP, holding a character XML 1.0 cannot
   represent, such as a control character other than tab, newline or carriage
   return. This includes an unchanged field being synced from the dictionary.
-
-The first two wrap `ErrUneditable`, since no value avoids them. The last wraps
-`ErrInvalidValue`, since a different value can succeed.
 
 `Save` builds the new file beside the original, reopens it to check that it
 reads back the `Book`'s metadata, and renames it into place with the

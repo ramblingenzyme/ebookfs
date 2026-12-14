@@ -38,49 +38,32 @@ Reads and writes metadata in EPUB package documents. Handles both EPUB 2 and EPU
 
 ## Spec handling
 
-Real files use parts of the specs that simpler readers miss. This package reads
-and writes them as follows.
-
-- **Refinements.** A `refines` value may be a path-qualified URL such as
-  `content.opf#creator01` (EPUB 3.3 §5.3.6), so only its fragment is matched.
-  A refinement this package writes uses a fragment alone.
-- **Vocabulary prefixes.** A document may bind its own prefix to a known
-  vocabulary in the `prefix` attribute (EPUB 3.3 D.1.4), whose pairs may wrap
-  across lines. Properties and schemes are compared by the URL they expand to,
-  so a rebound prefix still names ONIX. A write spells each name with a prefix
-  the document binds to the right vocabulary, declaring one if needed.
-- **Series.** A `belongs-to-collection` is the series only when its
-  `collection-type` is `series` with no `scheme`. D.3.4 defines that value
-  only for an unschemed type, so `series` from another code list is not ours,
-  and neither is a `set` or an untyped collection. A file with no such
-  collection falls back to calibre's `calibre:series` metas. Renaming the
-  series rewrites it in place and leaves any parent collection (D.3.3) alone.
-- **OPF 2.0 wrappers.** Metadata may sit inside `dc-metadata` and `x-metadata`
-  (OPF 2.0 §2.2). Reads look inside them. Writes put Dublin Core elements in
-  `dc-metadata` and metas in `x-metadata`, creating `x-metadata` when the file
-  has only `dc-metadata`.
-- **EPUB 2 attributes.** `opf:role` and `opf:file-as` are always written with
-  a prefix bound to the OPF namespace, declaring one if the document has none.
-  A default namespace does not apply to attributes (XML Namespaces §6.2).
-- **Cover image.** The first manifest item whose `properties` holds the
-  `cover-image` token (EPUB 3.3 §5.9.1), then the item `<meta name="cover">`
-  names. Either is skipped if its media type is empty or contains `xml` or
-  `html`, as calibre does, since markup is a cover page and not an image.
-  Failing both, the last image item whose id contains `cover` is taken.
+- **Refinements.** Only the fragment of a `refines` URL is matched, since
+  EPUB 3.3 §5.3.6 allows a path such as `content.opf#creator01`.
+- **Vocabulary prefixes.** Properties and schemes are compared by the URL they
+  expand to, so a prefix the document rebinds (D.1.4) still matches. Writes use
+  whichever prefix the document binds to the right vocabulary.
+- **Series.** The series is the `belongs-to-collection` whose `collection-type`
+  is `series` with no `scheme` (D.3.4), else calibre's `calibre:series` metas.
+- **OPF 2.0 wrappers.** Metadata inside `dc-metadata` and `x-metadata`
+  (OPF 2.0 §2.2) is read, and edits stay inside them.
+- **EPUB 2 attributes.** `opf:role` and `opf:file-as` always get a declared
+  prefix, since a default namespace does not apply to attributes
+  (XML Namespaces §6.2).
+- **Cover image.** The first item with the `cover-image` property (§5.9.1),
+  else the item `<meta name="cover">` names, else the last image whose id
+  contains `cover`. An item whose media type is markup is skipped.
 - **Empty elements.** An empty `dc:title`, `dc:creator` or `dc:date` is
-  skipped, so the next one counts and the book still opens.
-- **OCF attributes.** Attribute values in `container.xml` and
-  `encryption.xml` have their whitespace collapsed (XML 1.0 §3.3.3), which
-  `encoding/xml` does not do. A path there is percent-decoded, and the name as
-  written is tried too, since some producers write `%20` into the entry name
-  itself.
-- **Encryption.** An entry `encryption.xml` lists under font obfuscation still
-  counts as editable. Any other algorithm blocks an edit that would rewrite it.
+  skipped.
+- **OCF attributes.** Values in `container.xml` and `encryption.xml` have
+  their whitespace collapsed (XML 1.0 §3.3.3). Paths are percent-decoded, with
+  the name as written as a fallback.
+- **Encryption.** Font obfuscation does not block an edit. Other encryption
+  blocks any edit that rewrites the entry.
 
-Where a field has more than one encoding, such as calibre's metas beside the
-EPUB 3 refinements, an edit rewrites every encoding the file holds
-([ADR-0036](../../adrs/0036-epub-writes-keep-every-encoding-of-a-field-in-step.md)).
-A value repeated in a list field is written once, at its first position
+An edit keeps calibre's metas in step with the EPUB 3 encoding
+([ADR-0036](../../adrs/0036-epub-writes-keep-every-encoding-of-a-field-in-step.md)),
+and writes a repeated list value once
 ([ADR-0037](../../adrs/0037-a-repeated-value-in-a-list-field-counts-once-at-its-first-position.md)).
 
 ## Preservation guarantees
@@ -95,18 +78,16 @@ When writing metadata changes, the package preserves:
   OCF requires
 - Refinements on elements that aren't being edited
 
-The package refuses to edit:
+The package refuses to edit these files, with `ErrUneditable`:
 - Signed EPUBs (would invalidate the signature)
 - Encrypted entries (would corrupt them)
-- A cover entry in a format other than JPEG or PNG, which `SetCover` cannot
-  replace in place
+- A cover entry other than JPEG or PNG, which `SetCover` cannot replace in place
+
+It refuses these values, with `ErrInvalidValue`:
 - A changed field holding a character XML 1.0 cannot represent, such as a
   control character other than tab, newline or carriage return (would leave a
   package document strict readers reject)
-- Cover data that is not a JPEG or PNG, or not in the cover entry's format
-
-The first three wrap `ErrUneditable`, since no value avoids them. The last two
-wrap `ErrInvalidValue`, since a different value can succeed.
+- Cover data that is not a JPEG or PNG in the cover entry's format
 
 `Save` builds the new file beside the original and renames it into place, so a
 failed save leaves the original unchanged. A crash mid-save can leave the
@@ -125,7 +106,7 @@ inflate to gigabytes. Two limits bound what the package holds in memory:
 - `Open` refuses a package document over 16 MiB, since parsing it costs several
   times its size.
 
-Either refusal wraps `ErrTooLarge`.
+Both refusals wrap `ErrTooLarge`.
 
 ## Simplifications
 
