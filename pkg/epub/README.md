@@ -36,6 +36,53 @@ Reads and writes metadata in EPUB package documents. Handles both EPUB 2 and EPU
 | Identifiers | ✓ | ✗ | ✓ | ✓ |
 | Cover image | ✓ | ✓ | ✓ | ✓ |
 
+## Spec handling
+
+Real files use parts of the specs that simpler readers miss. This package reads
+and writes them as follows.
+
+- **Refinements.** A `refines` value may be a path-qualified URL such as
+  `content.opf#creator01` (EPUB 3.3 §5.3.6), so only its fragment is matched.
+  A refinement this package writes uses a fragment alone.
+- **Vocabulary prefixes.** A document may bind its own prefix to a known
+  vocabulary in the `prefix` attribute (EPUB 3.3 D.1.4), whose pairs may wrap
+  across lines. Properties and schemes are compared by the URL they expand to,
+  so a rebound prefix still names ONIX. A write spells each name with a prefix
+  the document binds to the right vocabulary, declaring one if needed.
+- **Series.** A `belongs-to-collection` is the series only when its
+  `collection-type` is `series` with no `scheme`. D.3.4 defines that value
+  only for an unschemed type, so `series` from another code list is not ours,
+  and neither is a `set` or an untyped collection. A file with no such
+  collection falls back to calibre's `calibre:series` metas. Renaming the
+  series rewrites it in place and leaves any parent collection (D.3.3) alone.
+- **OPF 2.0 wrappers.** Metadata may sit inside `dc-metadata` and `x-metadata`
+  (OPF 2.0 §2.2). Reads look inside them. Writes put Dublin Core elements in
+  `dc-metadata` and metas in `x-metadata`, creating `x-metadata` when the file
+  has only `dc-metadata`.
+- **EPUB 2 attributes.** `opf:role` and `opf:file-as` are always written with
+  a prefix bound to the OPF namespace, declaring one if the document has none.
+  A default namespace does not apply to attributes (XML Namespaces §6.2).
+- **Cover image.** The first manifest item whose `properties` holds the
+  `cover-image` token (EPUB 3.3 §5.9.1), then the item `<meta name="cover">`
+  names. Either is skipped if its media type is empty or contains `xml` or
+  `html`, as calibre does, since markup is a cover page and not an image.
+  Failing both, the last image item whose id contains `cover` is taken.
+- **Empty elements.** An empty `dc:title`, `dc:creator` or `dc:date` is
+  skipped, so the next one counts and the book still opens.
+- **OCF attributes.** Attribute values in `container.xml` and
+  `encryption.xml` have their whitespace collapsed (XML 1.0 §3.3.3), which
+  `encoding/xml` does not do. A path there is percent-decoded, and the name as
+  written is tried too, since some producers write `%20` into the entry name
+  itself.
+- **Encryption.** An entry `encryption.xml` lists under font obfuscation still
+  counts as editable. Any other algorithm blocks an edit that would rewrite it.
+
+Where a field has more than one encoding, such as calibre's metas beside the
+EPUB 3 refinements, an edit rewrites every encoding the file holds
+([ADR-0036](../../adrs/0036-epub-writes-keep-every-encoding-of-a-field-in-step.md)).
+A value repeated in a list field is written once, at its first position
+([ADR-0037](../../adrs/0037-a-repeated-value-in-a-list-field-counts-once-at-its-first-position.md)).
+
 ## Preservation guarantees
 
 When writing metadata changes, the package preserves:
