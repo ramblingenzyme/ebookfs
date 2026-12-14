@@ -9,9 +9,6 @@ import (
 // Query OR's the values within a filter and AND's across filters, so
 // tag:sci-fi+tag:fantasy matches either tag while tag:sci-fi+status:unread
 // matches both. A zero-valued filter is ignored, so Query{} matches every book.
-//
-// Every field but Order and Limit is a filter, and must be returned by
-// filters.
 type Query struct {
 	Authors   AuthorFilter
 	Tags      TagFilter
