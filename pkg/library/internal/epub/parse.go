@@ -15,8 +15,9 @@ package epub
 import (
 	"errors"
 
-	"github.com/ramblingenzyme/ebookfs/internal/book"
+	"github.com/ramblingenzyme/ebookfs/internal/util/sliceutil"
 	epubfile "github.com/ramblingenzyme/ebookfs/pkg/epub"
+	"github.com/ramblingenzyme/ebookfs/pkg/library/internal/book"
 )
 
 func Parse(bpath string) (*book.Bib, error) {
@@ -42,7 +43,7 @@ func bib(b *epubfile.Book) (*book.Bib, error) {
 		Publisher:   b.Publisher,
 		Rights:      b.Rights,
 		Pubdate:     b.Pubdate(),
-		Subjects:    book.FirstOf(b.Subjects, func(s string) string { return s }),
+		Subjects:    sliceutil.FirstOf(b.Subjects, func(s string) string { return s }),
 		Identifiers: b.Identifiers(),
 		CoverPath:   b.CoverPath(),
 		// EpubSize is left to the library, which already stats the file.
@@ -51,12 +52,12 @@ func bib(b *epubfile.Book) (*book.Bib, error) {
 		bib.Authors = append(bib.Authors, book.Author{Name: a.Name, SortName: a.SortName})
 	}
 
-	bib.Authors = book.FirstOf(bib.Authors, func(a book.Author) string { return a.Name })
+	bib.Authors = sliceutil.FirstOf(bib.Authors, func(a book.Author) string { return a.Name })
 	for _, c := range b.Contributors {
 		bib.Contributors = append(bib.Contributors, book.Contributor{Name: c.Name, Role: c.Role})
 	}
 
-	bib.Contributors = book.FirstOf(bib.Contributors, func(c book.Contributor) book.Contributor { return c })
+	bib.Contributors = sliceutil.FirstOf(bib.Contributors, func(c book.Contributor) book.Contributor { return c })
 	if bib.CoverPath != "" {
 		bib.CoverSize = b.Size(bib.CoverPath)
 	}

@@ -23,7 +23,7 @@ import (
 
 	"github.com/ramblingenzyme/ebookfs/internal/fs/registry"
 	"github.com/ramblingenzyme/ebookfs/internal/testing/fstest"
-	"github.com/ramblingenzyme/ebookfs/internal/testing/util"
+	"github.com/ramblingenzyme/ebookfs/internal/testing/libtest"
 	"github.com/ramblingenzyme/ebookfs/pkg/library"
 )
 
@@ -33,66 +33,69 @@ type groupingView struct {
 	name   string
 	newDir func(*registry.BookRegistry) fs.Dir
 	// withKeys is never handed more than one key for a single-valued property.
-	withKeys func(id int64, title string, keys ...string) *library.Book
+	withKeys func(t testing.TB, id int64, title string, keys ...string) *library.Book
 	// keyless is nil for a property every book carries.
-	keyless func(id int64, title string) *library.Book
+	keyless func(t testing.TB, id int64, title string) *library.Book
 	// entryName is nil when a book appears under its title unchanged.
 	entryName func(id int64, title string) string
 	// multiKey reports whether the property can hold more than one value.
 	multiKey bool
+	// keys are the two values the table files books under, when "alpha" and
+	// "beta" are not values the library accepts.
+	keys [2]string
 }
 
 var groupingViews = []groupingView{
 	{
 		name:     "by-author",
 		newDir:   func(reg *registry.BookRegistry) fs.Dir { return NewByAuthorDir(reg) },
-		withKeys: util.MakeBook,
-		keyless: func(id int64, title string) *library.Book {
-			b := makeBook(id, title)
-			b.Authors = nil
-
-			return wrapBook(b)
-		},
+		withKeys: makeBook,
+		// The library skips an epub with no author, so there is no keyless case.
 		multiKey: true,
 	},
 	{
 		name:   "by-series",
 		newDir: func(reg *registry.BookRegistry) fs.Dir { return NewBySeriesDir(reg) },
-		withKeys: func(id int64, title string, keys ...string) *library.Book {
-			return makeBookWithSeries(id, title, keys[0], strconv.FormatInt(id, 10))
+		withKeys: func(t testing.TB, id int64, title string, keys ...string) *library.Book {
+			return makeBookWithSeries(t, id, title, keys[0], strconv.FormatInt(id, 10))
 		},
-		keyless: func(id int64, title string) *library.Book { return util.MakeBook(id, title, "Author") },
+		keyless: func(t testing.TB, id int64, title string) *library.Book { return makeBook(t, id, title, "Author") },
 		// Series entries lead with the index so a plain readdir reads in order.
 		entryName: func(id int64, title string) string { return fmt.Sprintf("%d - %s", id, title) },
 	},
 	{
 		name:   "by-tag",
 		newDir: func(reg *registry.BookRegistry) fs.Dir { return NewByTagDir(reg) },
-		withKeys: func(id int64, title string, keys ...string) *library.Book {
-			return makeBookWithTags(id, title, "Author", keys...)
+		withKeys: func(t testing.TB, id int64, title string, keys ...string) *library.Book {
+			return makeBookWithTags(t, id, title, "Author", keys...)
 		},
-		keyless:  func(id int64, title string) *library.Book { return makeBookWithTags(id, title, "Author") },
+		keyless: func(t testing.TB, id int64, title string) *library.Book {
+			return makeBookWithTags(t, id, title, "Author")
+		},
 		multiKey: true,
 	},
 	{
 		name:   "by-subjects",
 		newDir: func(reg *registry.BookRegistry) fs.Dir { return NewBySubjectsDir(reg) },
-		withKeys: func(id int64, title string, keys ...string) *library.Book {
-			return makeBookWithSubjects(id, title, "Author", keys...)
+		withKeys: func(t testing.TB, id int64, title string, keys ...string) *library.Book {
+			return makeBookWithSubjects(t, id, title, "Author", keys...)
 		},
-		keyless:  func(id int64, title string) *library.Book { return makeBookWithSubjects(id, title, "Author") },
+		keyless: func(t testing.TB, id int64, title string) *library.Book {
+			return makeBookWithSubjects(t, id, title, "Author")
+		},
 		multiKey: true,
 	},
 	{
 		name:   "by-status",
 		newDir: func(reg *registry.BookRegistry) fs.Dir { return NewByStatusDir(reg) },
-		withKeys: func(id int64, title string, keys ...string) *library.Book {
-			b := makeBook(id, title, "Author")
-			b.Meta.Status = keys[0]
-
-			return wrapBook(b)
+		withKeys: func(t testing.TB, id int64, title string, keys ...string) *library.Book {
+			return libtest.Book(t, libtest.Seed{
+				ID: id, Title: title, Authors: []string{"Author"},
+				Edits: library.Edits{Status: &keys[0]},
+			})
 		},
 		// Every book carries a status, so there is no keyless case.
+		keys: [2]string{library.StatusReading, library.StatusRead},
 	},
 }
 
@@ -110,7 +113,7 @@ func TestGroupNamesAreOneComponent(t *testing.T) {
 		t.Run(v.name, func(t *testing.T) {
 			reg := newTestRegistry(t)
 			d := v.newDir(reg)
-			reg.Load(v.withKeys(1, "Title", "either/or"))
+			reg.Load(v.withKeys(t, 1, "Title", "either/or"))
 
 			names := fstest.ChildNames(d)
 			if len(names) != 1 {
@@ -131,7 +134,8 @@ func TestGroupNamesAreOneComponent(t *testing.T) {
 // A value that names nothing would share naming.PathSafe's placeholder with
 // every other such value, and one with a control character is an entry a
 // shell cannot name. The library stores both, so the view skips them, and a
-// book keyed only by one joins no group.
+// book keyed only by one joins no group. Only tags carry a control character,
+// from a hand-edited meta.toml, since parsing an epub folds one to a space.
 func TestGroupsSkipKeysThatCannotNameADirectory(t *testing.T) {
 	for _, v := range groupingViews {
 		// Statuses are a fixed vocabulary.
@@ -146,11 +150,16 @@ func TestGroupsSkipKeysThatCannotNameADirectory(t *testing.T) {
 			var want []string
 
 			if v.multiKey {
-				reg.Load(v.withKeys(1, "Title", "...", "sci\nfi", "kept"))
+				keys := []string{"...", "kept"}
+				if v.name == "by-tag" {
+					keys = append(keys, "sci\nfi")
+				}
+
+				reg.Load(v.withKeys(t, 1, "Title", keys...))
 
 				want = []string{"kept"}
 			} else {
-				reg.Load(v.withKeys(1, "Title", "..."))
+				reg.Load(v.withKeys(t, 1, "Title", "..."))
 			}
 
 			if names := fstest.ChildNames(d); !slices.Equal(names, want) {
@@ -163,6 +172,8 @@ func TestGroupsSkipKeysThatCannotNameADirectory(t *testing.T) {
 func TestGroupingViews(t *testing.T) {
 	for _, v := range groupingViews {
 		t.Run(v.name, func(t *testing.T) {
+			alpha, beta := v.twoKeys()
+
 			setup := func(t *testing.T) (*registry.BookRegistry, fs.Dir) {
 				t.Helper()
 				reg := newTestRegistry(t)
@@ -172,88 +183,96 @@ func TestGroupingViews(t *testing.T) {
 
 			t.Run("a book creates its group", func(t *testing.T) {
 				reg, d := setup(t)
-				reg.Load(v.withKeys(1, "My Book", "alpha"))
+				reg.Load(v.withKeys(t, 1, "My Book", alpha))
 
-				wantGroup(t, d, "alpha", v.entry(1, "My Book"))
+				wantGroup(t, d, alpha, v.entry(1, "My Book"))
 			})
 
 			t.Run("distinct keys make distinct groups", func(t *testing.T) {
 				reg, d := setup(t)
-				reg.Load(v.withKeys(1, "First", "alpha"))
-				reg.Load(v.withKeys(2, "Second", "beta"))
+				reg.Load(v.withKeys(t, 1, "First", alpha))
+				reg.Load(v.withKeys(t, 2, "Second", beta))
 
-				wantGroup(t, d, "alpha", v.entry(1, "First"))
-				wantGroup(t, d, "beta", v.entry(2, "Second"))
+				wantGroup(t, d, alpha, v.entry(1, "First"))
+				wantGroup(t, d, beta, v.entry(2, "Second"))
 			})
 
 			t.Run("one key gathers several books", func(t *testing.T) {
 				reg, d := setup(t)
-				reg.Load(v.withKeys(1, "Book A", "alpha"))
-				reg.Load(v.withKeys(2, "Book B", "alpha"))
+				reg.Load(v.withKeys(t, 1, "Book A", alpha))
+				reg.Load(v.withKeys(t, 2, "Book B", alpha))
 
-				wantGroup(t, d, "alpha", v.entry(1, "Book A"), v.entry(2, "Book B"))
+				wantGroup(t, d, alpha, v.entry(1, "Book A"), v.entry(2, "Book B"))
 			})
 
 			t.Run("the last book out prunes the group", func(t *testing.T) {
 				reg, d := setup(t)
-				reg.Load(v.withKeys(1, "Only Book", "alpha"))
+				reg.Load(v.withKeys(t, 1, "Only Book", alpha))
 				removeBookFromView(t, reg, d, 1)
 
-				if _, ok := groupEntries(t, d, "alpha"); ok {
+				if _, ok := groupEntries(t, d, alpha); ok {
 					t.Errorf("alpha group outlived its last book; view holds %v", fstest.ChildNames(d))
 				}
 			})
 
 			t.Run("removing one book leaves the rest", func(t *testing.T) {
 				reg, d := setup(t)
-				reg.Load(v.withKeys(1, "Keep", "alpha"))
-				reg.Load(v.withKeys(2, "Remove", "alpha"))
+				reg.Load(v.withKeys(t, 1, "Keep", alpha))
+				reg.Load(v.withKeys(t, 2, "Remove", alpha))
 				removeBookFromView(t, reg, d, 2)
 
-				wantGroup(t, d, "alpha", v.entry(1, "Keep"))
+				wantGroup(t, d, alpha, v.entry(1, "Keep"))
 			})
 
 			t.Run("re-keying moves the book", func(t *testing.T) {
 				reg, d := setup(t)
-				reg.Load(v.withKeys(1, "Moved", "alpha"))
+				reg.Load(v.withKeys(t, 1, "Moved", alpha))
 				// The view sees the old and new snapshot around Remove/Add.
 				dir := removeBookFromView(t, reg, d, 1)
-				dir.SetSnapshot(v.withKeys(1, "Moved", "beta"))
+				dir.SetSnapshot(v.withKeys(t, 1, "Moved", beta))
 				d.(registry.BookView).Add(dir)
 
-				if _, ok := groupEntries(t, d, "alpha"); ok {
+				if _, ok := groupEntries(t, d, alpha); ok {
 					t.Errorf("alpha group outlived the re-key; view holds %v", fstest.ChildNames(d))
 				}
 
-				wantGroup(t, d, "beta", v.entry(1, "Moved"))
+				wantGroup(t, d, beta, v.entry(1, "Moved"))
 			})
 
 			if v.multiKey {
 				t.Run("a book joins every group it keys into", func(t *testing.T) {
 					reg, d := setup(t)
-					reg.Load(v.withKeys(1, "Joint Work", "alpha", "beta"))
+					reg.Load(v.withKeys(t, 1, "Joint Work", alpha, beta))
 
-					wantGroup(t, d, "alpha", v.entry(1, "Joint Work"))
-					wantGroup(t, d, "beta", v.entry(1, "Joint Work"))
+					wantGroup(t, d, alpha, v.entry(1, "Joint Work"))
+					wantGroup(t, d, beta, v.entry(1, "Joint Work"))
 				})
 			}
 
 			if v.keyless != nil {
 				t.Run("a book with no key joins nothing", func(t *testing.T) {
 					reg, d := setup(t)
-					reg.Load(v.keyless(1, "Unfiled"))
+					reg.Load(v.keyless(t, 1, "Unfiled"))
 
 					fstest.ChildCount(t, d, 0)
 				})
 
 				t.Run("removing a book with no key is a no-op", func(t *testing.T) {
 					reg, d := setup(t)
-					reg.Load(v.keyless(1, "Unfiled"))
+					reg.Load(v.keyless(t, 1, "Unfiled"))
 					removeBookFromView(t, reg, d, 1)
 				})
 			}
 		})
 	}
+}
+
+func (v groupingView) twoKeys() (string, string) {
+	if v.keys == [2]string{} {
+		return "alpha", "beta"
+	}
+
+	return v.keys[0], v.keys[1]
 }
 
 func (v groupingView) entry(id int64, title string) string {

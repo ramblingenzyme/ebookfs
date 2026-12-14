@@ -10,6 +10,7 @@ package epubtest
 
 import (
 	"archive/zip"
+	"bytes"
 	"os"
 	"path/filepath"
 	"strings"
@@ -34,13 +35,19 @@ func WriteEpub(t *testing.T, entries []Entry) string {
 	t.Helper()
 	path := filepath.Join(t.TempDir(), "book.epub")
 
-	f, err := os.Create(path)
-	if err != nil {
+	if err := os.WriteFile(path, Zip(t, entries), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	defer f.Close()
 
-	zw := zip.NewWriter(f)
+	return path
+}
+
+func Zip(t testing.TB, entries []Entry) []byte {
+	t.Helper()
+
+	var buf bytes.Buffer
+
+	zw := zip.NewWriter(&buf)
 
 	for _, e := range entries {
 		method := zip.Deflate
@@ -62,7 +69,7 @@ func WriteEpub(t *testing.T, entries []Entry) string {
 		t.Fatal(err)
 	}
 
-	return path
+	return buf.Bytes()
 }
 
 const ChapterOnlyManifest = `<item id="ch1" href="chapter1.xhtml" media-type="application/xhtml+xml"/>`

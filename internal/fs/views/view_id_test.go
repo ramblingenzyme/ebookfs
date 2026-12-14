@@ -4,7 +4,6 @@ import (
 	"testing"
 
 	"github.com/ramblingenzyme/ebookfs/internal/testing/fstest"
-	"github.com/ramblingenzyme/ebookfs/internal/testing/util"
 	"github.com/ramblingenzyme/ebookfs/pkg/library"
 )
 
@@ -17,36 +16,36 @@ func TestIDEntryName(t *testing.T) {
 	}{
 		{
 			name: "no padding for small id",
-			book: util.MakeBook(1, "Test", "Author"),
+			book: makeBook(t, 1, "Test", "Author"),
 			want: "1. Test",
 		},
 		{
 			name: "no padding when pad is 0",
-			book: util.MakeBook(42, "Test", "Author"),
+			book: makeBook(t, 42, "Test", "Author"),
 			pad:  0,
 			want: "42. Test",
 		},
 		{
 			name: "two-digit padding",
-			book: util.MakeBook(5, "Padded", "Author"),
+			book: makeBook(t, 5, "Padded", "Author"),
 			pad:  2,
 			want: "05. Padded",
 		},
 		{
 			name: "two-digit padding at boundary",
-			book: util.MakeBook(10, "Boundary", "Author"),
+			book: makeBook(t, 10, "Boundary", "Author"),
 			pad:  2,
 			want: "10. Boundary",
 		},
 		{
 			name: "three-digit padding",
-			book: util.MakeBook(42, "Large", "Author"),
+			book: makeBook(t, 42, "Large", "Author"),
 			pad:  3,
 			want: "042. Large",
 		},
 		{
 			name: "four-digit padding",
-			book: util.MakeBook(1, "Huge", "Author"),
+			book: makeBook(t, 1, "Huge", "Author"),
 			pad:  4,
 			want: "0001. Huge",
 		},
@@ -65,11 +64,11 @@ func TestByIDDirRepadsPast99(t *testing.T) {
 	reg := newTestRegistry(t)
 	d := NewByIDDir(reg)
 
-	b1 := makeBook(1, "First", "Author")
-	b2 := makeBook(100, "Hundredth", "Author")
+	b1 := makeBook(t, 1, "First", "Author")
+	b2 := makeBook(t, 100, "Hundredth", "Author")
 
-	reg.Load(wrapBook(b1))
-	reg.Load(wrapBook(b2))
+	reg.Load(b1)
+	reg.Load(b2)
 
 	fstest.ChildCount(t, d, 2)
 	fstest.HasChild(t, d, "001. First")
@@ -81,7 +80,7 @@ func TestByIDDirRepadsPast99(t *testing.T) {
 func TestByIDDirRemoveUnknown(t *testing.T) {
 	reg := newTestRegistry(t)
 	d := NewByIDDir(reg)
-	reg.Load(util.MakeBook(1, "Kept", "Author"))
+	reg.Load(makeBook(t, 1, "Kept", "Author"))
 
 	removeBookFromView(t, reg, d, 999)
 

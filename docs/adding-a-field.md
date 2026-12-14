@@ -42,10 +42,10 @@ property, or calibre's namespace where calibre is the de facto standard.
 
 The same two reflection tests in `pkg/pdf` fail when the row is missing.
 
-### The library: `pkg/library` and `internal/book`
+### The library: `pkg/library`
 
-5. **`book.Bib`** (`internal/book/book.go`) holds the parsed value.
-6. **`book.Edits`** (`internal/book/edits.go`): add the pointer field.
+5. **`book.Bib`** (`pkg/library/internal/book/book.go`) holds the parsed value.
+6. **`book.Edits`** (`pkg/library/internal/book/edits.go`): add the pointer field.
    `HasBibEdits` counts a new field as an OPF edit by itself. A field stored in
    `meta.toml` instead must be cleared there, or every edit of it opens the
    epub, and a signed epub refuses it.

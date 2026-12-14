@@ -4,7 +4,7 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/ramblingenzyme/ebookfs/internal/book"
+	"github.com/ramblingenzyme/ebookfs/pkg/library/internal/book"
 )
 
 // A filter is one Query field, answered both ways: where narrows a Search in

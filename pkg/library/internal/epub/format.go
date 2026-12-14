@@ -3,8 +3,8 @@ package epub
 import (
 	"errors"
 
-	"github.com/ramblingenzyme/ebookfs/internal/book"
 	epubfile "github.com/ramblingenzyme/ebookfs/pkg/epub"
+	"github.com/ramblingenzyme/ebookfs/pkg/library/internal/book"
 	"github.com/ramblingenzyme/ebookfs/pkg/library/internal/formats"
 )
 

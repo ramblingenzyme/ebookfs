@@ -5,7 +5,6 @@ import (
 	"testing"
 
 	"github.com/ramblingenzyme/ebookfs/internal/testing/fstest"
-	"github.com/ramblingenzyme/ebookfs/internal/testing/util"
 )
 
 // Removing an id that was never added leaves the registered books alone, which
@@ -15,8 +14,8 @@ func TestBooksDir(t *testing.T) {
 	d := NewAllBooksDir(reg)
 	fstest.ChildCount(t, d, 0)
 
-	reg.Load(util.MakeBook(1, "Keep", "Author"))
-	reg.Load(util.MakeBook(2, "Remove", "Author"))
+	reg.Load(makeBook(t, 1, "Keep", "Author"))
+	reg.Load(makeBook(t, 2, "Remove", "Author"))
 	fstest.ChildCount(t, d, 2)
 
 	removeBookFromView(t, reg, d, 999)
@@ -38,7 +37,7 @@ func TestBooksDirSlashInTitleIsOneEntry(t *testing.T) {
 	reg := newTestRegistry(t)
 	d := NewAllBooksDir(reg)
 
-	reg.Load(util.MakeBook(1, "Either/Or", "Author"))
+	reg.Load(makeBook(t, 1, "Either/Or", "Author"))
 
 	children := fstest.ChildNames(d)
 	if len(children) != 1 {
@@ -58,13 +57,13 @@ func TestBooksDirDuplicateTitles(t *testing.T) {
 	reg := newTestRegistry(t)
 	d := NewAllBooksDir(reg)
 
-	b1 := makeBook(1, "Same Title", "Alice")
-	b2 := makeBook(2, "Same Title", "Bob")
+	b1 := makeBook(t, 1, "Same Title", "Alice")
+	b2 := makeBook(t, 2, "Same Title", "Bob")
 
-	reg.Load(wrapBook(b1))
+	reg.Load(b1)
 	fstest.HasChild(t, d, "Same Title")
 
-	reg.Load(wrapBook(b2))
+	reg.Load(b2)
 	fstest.HasChild(t, d, "Same Title")
 	fstest.HasChild(t, d, "Same Title (2)")
 	fstest.ChildCount(t, d, 2)
@@ -95,9 +94,9 @@ func TestBooksDirMintedNameCollidesWithLiteralTitle(t *testing.T) {
 	reg := newTestRegistry(t)
 	d := NewAllBooksDir(reg)
 
-	reg.Load(wrapBook(makeBook(5, "Foo", "Alice")))   // takes the plain name
-	reg.Load(wrapBook(makeBook(1, "Foo (2)", "Bob"))) // literal title
-	reg.Load(wrapBook(makeBook(2, "Foo", "Carol")))   // mints "Foo (2)"
+	reg.Load(makeBook(t, 5, "Foo", "Alice"))   // takes the plain name
+	reg.Load(makeBook(t, 1, "Foo (2)", "Bob")) // literal title
+	reg.Load(makeBook(t, 2, "Foo", "Carol"))   // mints "Foo (2)"
 
 	fstest.ChildCount(t, d, 3)
 }

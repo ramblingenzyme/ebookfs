@@ -3,7 +3,7 @@ package epub_test
 import (
 	"testing"
 
-	bookmodel "github.com/ramblingenzyme/ebookfs/internal/book"
+	bookmodel "github.com/ramblingenzyme/ebookfs/pkg/library/internal/book"
 	"github.com/ramblingenzyme/ebookfs/pkg/library/internal/epub"
 )
 

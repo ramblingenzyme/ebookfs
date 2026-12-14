@@ -9,7 +9,7 @@ import (
 	"io"
 	"io/fs"
 
-	"github.com/ramblingenzyme/ebookfs/internal/book"
+	"github.com/ramblingenzyme/ebookfs/pkg/library/internal/book"
 )
 
 // Reader is an open book file. It shows the book as it was when opened.

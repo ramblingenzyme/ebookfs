@@ -5,7 +5,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/ramblingenzyme/ebookfs/internal/book"
+	"github.com/ramblingenzyme/ebookfs/pkg/library/internal/book"
 )
 
 // Every order, plus the tiebreakers that keep a Limit from slicing an

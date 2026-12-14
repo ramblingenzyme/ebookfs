@@ -13,7 +13,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/ramblingenzyme/ebookfs/internal/book"
+	"github.com/ramblingenzyme/ebookfs/pkg/library/internal/book"
 )
 
 // offLayouts are shapes a book directory can be found in that a restart moves

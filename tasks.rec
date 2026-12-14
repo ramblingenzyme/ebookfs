@@ -237,6 +237,8 @@ BlockedBy: kd2s
 Created: Sun, 13 Dec 2026 13:22:34 +1100
 Id: r7fm
 Title: Library owns its domain model
-Status: ToDo
+Status: Done
 Priority: P3
 Description: The library still borrows its book model from the application's internal packages, so it carries a lint exception for that import. Move the model under the library so the exception can go.
+Note: 2026-12-13 14:13 Book model moved under pkg/library/internal; outside callers use library.Status* constants, internal/util/sliceutil.FirstOf, and libtest.OpenWith seeds.
+Closed: Sun, 13 Dec 2026 14:13:03 +1100

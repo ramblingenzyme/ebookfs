@@ -6,8 +6,8 @@ import (
 	"strings"
 	"testing"
 
-	bookmodel "github.com/ramblingenzyme/ebookfs/internal/book"
 	"github.com/ramblingenzyme/ebookfs/internal/testing/epubtest"
+	bookmodel "github.com/ramblingenzyme/ebookfs/pkg/library/internal/book"
 	"github.com/ramblingenzyme/ebookfs/pkg/library/internal/epub"
 )
 

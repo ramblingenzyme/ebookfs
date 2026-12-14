@@ -4,7 +4,7 @@ import (
 	"slices"
 	"testing"
 
-	"github.com/ramblingenzyme/ebookfs/internal/book"
+	"github.com/ramblingenzyme/ebookfs/pkg/library/internal/book"
 )
 
 // One index taken from empty, to two books, to a book that drops a tag. The
