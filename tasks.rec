@@ -186,7 +186,7 @@ Created: Tue, 08 Dec 2026 00:22:27 +1100
 Id: agkb
 Title: Separate library configuration from serving
 Status: ToDo
-Description: Split library.Open into a two-phase lifecycle: a Builder returned by Open for registering hooks and reading initial state, and a Library returned by Start that freezes the hook set and allows mutations. This closes the startup race described in ADR-002, where a hook can register after a frontend has started serving. Changes the public pkg/library API: Open return type, Hook.Setup signature, and fs.New / kosync.New constructors.
+Description: Split library.Open into a two-phase lifecycle: a Builder returned by Open for registering hooks and reading initial state, and a Library returned by Start that freezes the hook set and allows mutations. This closes the startup race described in ADR-0038, where a hook can register after a frontend has started serving. Changes the public pkg/library API: Open return type, Hook.Setup signature, and fs.New / kosync.New constructors.
 Label: library
 Priority: P1
 Parent: 6q3b
@@ -197,7 +197,7 @@ Title: Multi-format support
 Status: ToDo
 Type: Epic
 Priority: P1
-Description: Support PDF and CBZ books alongside epub. Requires refactoring the library model, index, and query path to be format-neutral, removing epub-specific artifacts from the namespace, and splitting the library lifecycle per ADR-002.
+Description: Support PDF and CBZ books alongside epub. Requires refactoring the library model, index, and query path to be format-neutral, removing epub-specific artifacts from the namespace, and splitting the library lifecycle per ADR-0038.
 Label: library
 
 Created: Tue, 08 Dec 2026 00:34:56 +1100
