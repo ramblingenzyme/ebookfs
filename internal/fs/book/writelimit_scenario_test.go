@@ -34,7 +34,7 @@ func TestWriteFileSizeLimits(t *testing.T) {
 			lib := libtest.Open(t)
 			b := libtest.Ingest(t, lib, "Test", "Author")
 
-			return newCoverFile(newStat(util.NewTestFS(t), "cover.jpg", 0o644), lib, func(int64, library.Edits) (*library.Book, error) { return nil, nil }, util.Fixed(b))
+			return newCoverFile(newStat(util.NewTestFS(t), "cover.jpg", 0o644), lib, func(int64, library.Edits) (*library.Book, error) { return nil, nil }, fixed(b))
 		}},
 		{"fieldFile", maxFieldFileSize, func(t *testing.T) limitedWriteFile {
 			return newFieldFile(newStat(util.NewTestFS(t), "field", 0o644), func() string { return "" }, nil)

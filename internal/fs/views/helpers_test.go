@@ -15,31 +15,34 @@ import (
 	"github.com/ramblingenzyme/ebookfs/pkg/library"
 )
 
-var (
-	makeBook  = util.MakeMutableBook
-	newTestFS = util.NewTestFS
-	wrapBook  = util.WrapBook
-)
+var newTestFS = util.NewTestFS
 
-func makeBookWithTags(id int64, title, author string, tags ...string) *library.Book {
-	b := makeBook(id, title, author)
-	b.Meta.Tags = tags
-
-	return wrapBook(b)
+func makeBook(t testing.TB, id int64, title string, authors ...string) *library.Book {
+	t.Helper()
+	return libtest.Book(t, libtest.Seed{ID: id, Title: title, Authors: authors})
 }
 
-func makeBookWithSubjects(id int64, title, author string, subjects ...string) *library.Book {
-	b := makeBook(id, title, author)
-	b.Subjects = subjects
-
-	return wrapBook(b)
+func makeBookWithTags(t testing.TB, id int64, title, author string, tags ...string) *library.Book {
+	t.Helper()
+	return libtest.Book(t, libtest.Seed{ID: id, Title: title, Authors: []string{author}, Tags: tags})
 }
 
-func makeBookWithSeries(id int64, title, seriesName, seriesIndex string) *library.Book {
-	b := makeBook(id, title, "Author")
-	b.Series = &library.Series{Name: seriesName, Index: seriesIndex}
+func makeBookWithSubjects(t testing.TB, id int64, title, author string, subjects ...string) *library.Book {
+	t.Helper()
 
-	return wrapBook(b)
+	return libtest.Book(t, libtest.Seed{
+		ID: id, Title: title, Authors: []string{author},
+		Edits: library.Edits{Subjects: &subjects},
+	})
+}
+
+func makeBookWithSeries(t testing.TB, id int64, title, seriesName, seriesIndex string) *library.Book {
+	t.Helper()
+
+	return libtest.Book(t, libtest.Seed{
+		ID: id, Title: title, Authors: []string{"Author"},
+		Edits: library.Edits{Series: &seriesName, SeriesIndex: &seriesIndex},
+	})
 }
 
 // padAt builds a padWidth of exactly n digits, so a table states the width it

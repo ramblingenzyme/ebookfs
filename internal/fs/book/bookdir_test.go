@@ -7,7 +7,9 @@ import (
 	"github.com/ramblingenzyme/go9p/fs"
 	"github.com/ramblingenzyme/go9p/proto"
 
+	"github.com/ramblingenzyme/ebookfs/internal/testing/epubtest"
 	"github.com/ramblingenzyme/ebookfs/internal/testing/fstest"
+	"github.com/ramblingenzyme/ebookfs/internal/testing/libtest"
 	"github.com/ramblingenzyme/ebookfs/internal/testing/util"
 	"github.com/ramblingenzyme/ebookfs/pkg/library"
 )
@@ -25,23 +27,25 @@ func TestBookDirListing(t *testing.T) {
 	}
 
 	for _, tc := range []struct {
-		name  string
-		cover string
-		extra []string
+		name     string
+		manifest string
+		extra    []string
 	}{
-		{"with a cover", "OEBPS/cover.jpg", []string{"cover.jpg"}},
-		{"without", "", nil},
+		{"with a cover", "", []string{"cover.jpg"}},
+		{"without", epubtest.ChapterOnlyManifest, nil},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			b := util.MakeMutableBook(1, "Title", "Author")
-			b.CoverPath = tc.cover
-			b.Path = "Author/Title (1)/Title - Author.epub"
+			opf := epubtest.Pkg{
+				Meta:     "<dc:title>Title</dc:title><dc:creator>Author</dc:creator>",
+				Manifest: tc.manifest,
+			}.EPUB3()
+			b := libtest.Book(t, libtest.Seed{ID: 1, Epub: epubOf(t, opf)})
 
 			want := append([]string{"Title - Author.epub"}, fields...)
 			want = append(want, tc.extra...)
 			slices.Sort(want)
 
-			if got := fstest.ChildNames(newTestBookDir(t, util.WrapBook(b))); !slices.Equal(got, want) {
+			if got := fstest.ChildNames(newTestBookDir(t, b)); !slices.Equal(got, want) {
 				t.Errorf("children = %q, want %q", got, want)
 			}
 		})
@@ -51,18 +55,18 @@ func TestBookDirListing(t *testing.T) {
 // The rendering, including the sort: a map has no order, and a file that
 // shuffles between reads is no use to a diff.
 func TestBookDirIdentifiersFile(t *testing.T) {
-	b := util.MakeMutableBook(1, "Test", "Author")
-	b.Identifiers = map[string]string{
-		"uuid": "a1b2c3d4",
-		"isbn": "9780123456789",
-		"doi":  "10.1234/beta",
-		// isbn-a sorts after isbn by scheme but before it by rendered line,
-		// since "=" sorts after "-". Both come out of one ONIX code list, so
-		// this pair is what tells the two orderings apart.
-		"isbn-a": "10.978.12345/99990",
-	}
-
-	d := newTestBookDir(t, util.WrapBook(b))
+	// isbn-a sorts after isbn by scheme but before it by rendered line, since
+	// "=" sorts after "-". Both come out of one ONIX code list, so this pair is
+	// what tells the two orderings apart.
+	opf := epubtest.EPUB3(epubtest.Metas(
+		`<dc:identifier id="pub-id">urn:uuid:a1b2c3d4</dc:identifier>`,
+		`<dc:identifier id="i">urn:isbn:9780123456789</dc:identifier>`,
+		`<dc:identifier id="d">10.1234/beta</dc:identifier>`,
+		`<meta refines="#d" property="identifier-type">doi</meta>`,
+		`<dc:identifier id="a">10.978.12345/99990</dc:identifier>`,
+		`<meta refines="#a" property="identifier-type">isbn-a</meta>`,
+	))
+	d := newTestBookDir(t, libtest.Book(t, libtest.Seed{ID: 1, Epub: epubOf(t, opf)}))
 
 	want := "doi=10.1234/beta\nisbn=9780123456789\nisbn-a=10.978.12345/99990\nuuid=a1b2c3d4\n"
 	if got := readChild(t, d, "identifiers"); got != want {
@@ -71,7 +75,9 @@ func TestBookDirIdentifiersFile(t *testing.T) {
 
 	// A book with no identifiers still gets the file, the way an unset pubdate
 	// does, so a client never has to tell "no identifiers" from "no such file".
-	empty := newTestBookDir(t, util.MakeBook(2, "Test", "Author"))
+	empty := newTestBookDir(t, libtest.Book(t, libtest.Seed{
+		ID: 2, Epub: epubOf(t, epubtest.EPUB3(`<dc:identifier id="pub-id"></dc:identifier>`)),
+	}))
 	if got := readChild(t, empty, "identifiers"); got != "\n" {
 		t.Errorf("identifiers with none = %q, want a lone newline", got)
 	}

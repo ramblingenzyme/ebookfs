@@ -11,7 +11,6 @@ package book
 
 import (
 	"fmt"
-	"path/filepath"
 	"runtime"
 	"testing"
 	"unsafe"
@@ -19,49 +18,53 @@ import (
 	"github.com/ramblingenzyme/go9p/fs"
 	"github.com/ramblingenzyme/go9p/proto"
 
-	"github.com/ramblingenzyme/ebookfs/internal/book"
-	"github.com/ramblingenzyme/ebookfs/internal/testing/util"
+	"github.com/ramblingenzyme/ebookfs/internal/testing/epubtest"
+	"github.com/ramblingenzyme/ebookfs/internal/testing/libtest"
 	"github.com/ramblingenzyme/ebookfs/pkg/library"
 )
 
-// representativeBook builds a Book whose field sizes match a realistic library
+// representativeSeed gives a book whose field sizes match a realistic library
 // entry: ~40-char title, one author with sort name, a series, three tags, two
-// identifiers, a ~300-char description, and populated path fields. The id is
-// baked into the title so each book's backing strings are distinct (no interning
-// hiding real per-book cost).
-func representativeBook(id int64, withCover bool) *library.Book {
+// identifiers and a ~300-char description. The id is baked into the title so
+// each book's backing strings are distinct (no interning hiding real per-book
+// cost).
+func representativeSeed(b *testing.B, id int64, withCover bool) libtest.Seed {
 	title := fmt.Sprintf("The Left Hand of Darkness Volume %d", id)
 	desc := "A linguist negotiates a diplomatic mission to the planet Winter, " +
 		"whose inhabitants can change sex at will. A study of gender, loyalty, " +
 		"and otherness, and one of the foundational works of modern science " +
 		"fiction. Winner of the Hugo and Nebula awards."
-	bib := book.Bib{
-		Title:     title,
-		SortTitle: title,
-		Authors: []book.Author{{
-			Name:     "Ursula K. Le Guin",
-			SortName: "Le Guin, Ursula K",
-		}},
-		Series:      &book.SeriesRef{Name: "Hainish Cycle", Index: "1"},
-		Language:    "en",
-		Pubdate:     "1969-03-01",
-		Description: desc,
-		Identifiers: map[string]string{
-			"isbn": "978-0441478125",
-			"uuid": "a1b2c3d4-e5f6-7890-abcd-ef1234567890",
-		},
+	pkg := epubtest.Pkg{Meta: epubtest.Metas(
+		`<dc:title id="t">`+title+`</dc:title>`,
+		`<meta refines="#t" property="file-as">`+title+`</meta>`,
+		`<dc:creator id="c1">Ursula K. Le Guin</dc:creator>`,
+		`<meta refines="#c1" property="file-as">Le Guin, Ursula K</meta>`,
+		`<dc:date>1969-03-01</dc:date>`,
+		`<dc:description>`+desc+`</dc:description>`,
+		`<dc:identifier id="pub-id">urn:uuid:a1b2c3d4-e5f6-7890-abcd-ef1234567890</dc:identifier>`,
+		`<dc:identifier id="isbn">urn:isbn:9780441478125</dc:identifier>`,
+		epubtest.Collection("s", "Hainish Cycle", "series", "1"),
+	)}
+
+	if !withCover {
+		pkg.Manifest = epubtest.ChapterOnlyManifest
 	}
 
-	if withCover {
-		bib.CoverPath = "OEBPS/cover.jpg"
+	return libtest.Seed{
+		ID:   id,
+		Tags: []string{"sci-fi", "classic", "feminist"},
+		Epub: epubtest.Zip(b, epubtest.BaseEntries(pkg.EPUB3())),
+	}
+}
+
+// representativeLibrary holds books 1 to n built by representativeSeed.
+func representativeLibrary(b *testing.B, n int, withCover bool) *library.Library {
+	seeds := make([]libtest.Seed, n)
+	for i := range seeds {
+		seeds[i] = representativeSeed(b, int64(i+1), withCover)
 	}
 
-	libPath := "Le Guin, Ursula K/The Left Hand of Darkness (1042)"
-	epubName := "The Left Hand of Darkness - Ursula K. Le Guin.epub"
-
-	return util.WrapBook(book.NewBook(bib, book.Meta{ID: id, Status: "unread", Tags: []string{"sci-fi", "classic", "feminist"}}, book.File{
-		Path: filepath.Join(libPath, epubName),
-	}))
+	return libtest.OpenWith(b, seeds...)
 }
 
 // settleGC runs enough GC cycles to drive HeapAlloc to a stable floor. One
@@ -88,17 +91,17 @@ func settleGC() uint64 {
 	return cur.HeapAlloc
 }
 
-// measureBooksOnly returns the per-book heap cost of building n books with no
-// 9P tree, measured as an independent experiment from a settled baseline.
-func measureBooksOnly(n int, withCover bool) float64 {
+// measureBooksOnly returns the per-book heap cost of fetching books 1 to n with
+// no 9P tree, measured as an independent experiment from a settled baseline.
+func measureBooksOnly(b *testing.B, lib *library.Library, n int) float64 {
 	settleGC()
 
 	var before runtime.MemStats
 	runtime.ReadMemStats(&before)
 
 	books := make([]*library.Book, 0, n)
-	for i := int64(0); i < int64(n); i++ {
-		books = append(books, representativeBook(i, withCover))
+	for id := int64(1); id <= int64(n); id++ {
+		books = append(books, libtest.Get(b, lib, id))
 	}
 
 	after := settleGC()
@@ -108,11 +111,11 @@ func measureBooksOnly(n int, withCover bool) float64 {
 	return float64(int64(after)-int64(before.HeapAlloc)) / float64(n)
 }
 
-// measureBooksWithDirs returns the per-book heap cost of building n books AND
-// n BookDirs wrapping them. Like measureBooksOnly, measured independently from
+// measureBooksWithDirs returns the per-book heap cost of fetching books 1 to n
+// AND building n BookDirs wrapping them. Like measureBooksOnly, measured independently from
 // a settled baseline so the delta between the two functions is the BookDir
 // tree cost, uncontaminated by garbage from the other phase.
-func measureBooksWithDirs(n int, withCover bool) float64 {
+func measureBooksWithDirs(b *testing.B, lib *library.Library, n int) float64 {
 	f, _ := fs.NewFS("glenda", "glenda", 0o555, fs.IgnorePermissions())
 	noEdit := func(int64, library.Edits) (*library.Book, error) { return nil, nil }
 
@@ -122,9 +125,8 @@ func measureBooksWithDirs(n int, withCover bool) float64 {
 	runtime.ReadMemStats(&before)
 
 	dirs := make([]*BookDir, 0, n)
-	for i := int64(0); i < int64(n); i++ {
-		b := representativeBook(i, withCover)
-		dirs = append(dirs, NewBookDir(f, nil, noEdit, b))
+	for id := int64(1); id <= int64(n); id++ {
+		dirs = append(dirs, NewBookDir(f, nil, noEdit, libtest.Get(b, lib, id)))
 	}
 
 	after := settleGC()
@@ -148,10 +150,17 @@ func BenchmarkBookDirMemoryFootprint(b *testing.B) {
 	b.Logf("  BookDir         = %d B", unsafe.Sizeof(BookDir{}))
 	b.Logf("")
 
-	for _, n := range []int{100, 1000, 10000} {
+	const most = 10000
+
+	libs := map[bool]*library.Library{
+		false: representativeLibrary(b, most, false),
+		true:  representativeLibrary(b, most, true),
+	}
+
+	for _, n := range []int{100, 1000, most} {
 		for _, withCover := range []bool{false, true} {
-			perBook := measureBooksOnly(n, withCover)
-			perTotal := measureBooksWithDirs(n, withCover)
+			perBook := measureBooksOnly(b, libs[withCover], n)
+			perTotal := measureBooksWithDirs(b, libs[withCover], n)
 			perDir := perTotal - perBook
 			b.Logf("N=%-6d cover=%-5v  per-book=%5.0f B  per-BookDir(marginal)=%5.0f B  total/book=%5.0f B",
 				n, withCover, perBook, perDir, perTotal)
@@ -161,8 +170,8 @@ func BenchmarkBookDirMemoryFootprint(b *testing.B) {
 	b.Logf("")
 	b.Logf("Projections (per-book + per-BookDir), linear extrapolation from N=10000 with cover:")
 
-	perBook := measureBooksOnly(10000, true)
-	perTotal := measureBooksWithDirs(10000, true)
+	perBook := measureBooksOnly(b, libs[true], most)
+	perTotal := measureBooksWithDirs(b, libs[true], most)
 	perDir := perTotal - perBook
 	b.Logf("  baseline: per-book=%.0f B  per-BookDir(marginal)=%.0f B  total/book=%.0f B",
 		perBook, perDir, perTotal)

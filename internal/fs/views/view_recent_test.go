@@ -8,6 +8,7 @@ import (
 
 	"github.com/ramblingenzyme/ebookfs/internal/fs/registry"
 	"github.com/ramblingenzyme/ebookfs/internal/testing/fstest"
+	"github.com/ramblingenzyme/ebookfs/internal/testing/libtest"
 )
 
 func TestRecentDirCapsAtLimitAndBackfillsOnRemove(t *testing.T) {
@@ -35,9 +36,10 @@ func TestRecentDirOutOfOrderArrival(t *testing.T) {
 	// Book i was added i minutes after base, so the newest ids rank highest, but
 	// they arrive in a scrambled order.
 	for _, id := range []int64{4, 1, 8, 6, 2, 7, 3, 5} {
-		b := makeBook(id, fmt.Sprintf("Title %d", id), "Author")
-		b.Meta.DateAdded = base.Add(time.Duration(id) * time.Minute)
-		reg.Load(wrapBook(b))
+		reg.Load(libtest.Book(t, libtest.Seed{
+			ID: id, Title: fmt.Sprintf("Title %d", id), Authors: []string{"Author"},
+			DateAdded: base.Add(time.Duration(id) * time.Minute),
+		}))
 	}
 
 	wantRecent(t, d, 4, 5, 6, 7, 8)
@@ -67,9 +69,10 @@ func overfilledRecentDir(t *testing.T) (*registry.BookRegistry, *recentDir) {
 	base := time.Now()
 
 	for i := int64(1); i <= int64(recentLimit)+1; i++ {
-		b := makeBook(i, fmt.Sprintf("Title %d", i), "Author")
-		b.Meta.DateAdded = base.Add(time.Duration(i) * time.Minute)
-		reg.Load(wrapBook(b))
+		reg.Load(libtest.Book(t, libtest.Seed{
+			ID: i, Title: fmt.Sprintf("Title %d", i), Authors: []string{"Author"},
+			DateAdded: base.Add(time.Duration(i) * time.Minute),
+		}))
 	}
 
 	return reg, d

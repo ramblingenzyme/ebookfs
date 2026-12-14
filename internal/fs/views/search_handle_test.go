@@ -12,8 +12,8 @@ import (
 func TestSearchHandleResyncRebuildsMembership(t *testing.T) {
 	reg, handle := newTestSearchHandle(t)
 
-	reg.Load(makeBookWithTags(1, "Foundation", "Isaac Asimov", "sci-fi"))
-	reg.Load(makeBookWithTags(2, "The Hobbit", "J.R.R. Tolkien", "fantasy"))
+	reg.Load(makeBookWithTags(t, 1, "Foundation", "Isaac Asimov", "sci-fi"))
+	reg.Load(makeBookWithTags(t, 2, "The Hobbit", "J.R.R. Tolkien", "fantasy"))
 
 	// Before any query the results dir lists nothing.
 	fstest.ChildCount(t, handle.results, 0)
@@ -27,7 +27,7 @@ func TestSearchHandleResyncRebuildsMembership(t *testing.T) {
 	}
 
 	// A matching book ingested after the query appears live.
-	reg.Load(makeBookWithTags(3, "Dune", "Frank Herbert", "sci-fi"))
+	reg.Load(makeBookWithTags(t, 3, "Dune", "Frank Herbert", "sci-fi"))
 	fstest.HasChild(t, handle.results, "Dune")
 
 	// Requerying rebuilds membership from scratch.
@@ -68,7 +68,7 @@ func TestSearchHandleConcurrentRequeryAndRegistryEvents(t *testing.T) {
 				tag = "fantasy"
 			}
 
-			reg.Load(makeBookWithTags(int64(i+1), fmt.Sprintf("Book %d", i+1), "Author", tag))
+			reg.Load(makeBookWithTags(t, int64(i+1), fmt.Sprintf("Book %d", i+1), "Author", tag))
 		}
 	}()
 	go func() {
@@ -94,8 +94,8 @@ func TestSearchCtlExecutesQueryOnClunk(t *testing.T) {
 	handle := sd.allocateHandle()
 	ctl := ctlOf(t, handle)
 
-	reg.Load(makeBookWithTags(1, "Foundation", "Isaac Asimov", "sci-fi"))
-	reg.Load(makeBookWithTags(2, "The Hobbit", "J.R.R. Tolkien", "fantasy"))
+	reg.Load(makeBookWithTags(t, 1, "Foundation", "Isaac Asimov", "sci-fi"))
+	reg.Load(makeBookWithTags(t, 2, "The Hobbit", "J.R.R. Tolkien", "fantasy"))
 
 	// Split so the first chunk is a valid, matching query on its own: if the
 	// write path executed anything, results would be populated before the clunk
@@ -130,7 +130,7 @@ func TestSearchCtlRejectsUnparseableQuery(t *testing.T) {
 	handle := sd.allocateHandle()
 	ctl := ctlOf(t, handle)
 
-	reg.Load(makeBookWithTags(1, "Foundation", "Isaac Asimov", "sci-fi"))
+	reg.Load(makeBookWithTags(t, 1, "Foundation", "Isaac Asimov", "sci-fi"))
 	handle.executeSearch(library.Query{Tags: []string{"sci-fi"}}, "tag:sci-fi")
 
 	fstest.Fid(t, ctl, 3).Write(0, "foo:bar")
@@ -155,7 +155,7 @@ func TestSearchCtlCloseTearsDownHandle(t *testing.T) {
 	handle := sd.allocateHandle()
 	ctl := ctlOf(t, handle)
 
-	reg.Load(makeBookWithTags(1, "Foundation", "Isaac Asimov", "sci-fi"))
+	reg.Load(makeBookWithTags(t, 1, "Foundation", "Isaac Asimov", "sci-fi"))
 	handle.executeSearch(library.Query{Tags: []string{"sci-fi"}}, "tag:sci-fi")
 	fstest.ChildCount(t, handle.results, 1)
 
@@ -167,7 +167,7 @@ func TestSearchCtlCloseTearsDownHandle(t *testing.T) {
 		t.Errorf(`handle %d still under search/ after writing "close", children: %v`, handle.id, fstest.ChildNames(sd))
 	}
 
-	reg.Load(makeBookWithTags(2, "Dune", "Frank Herbert", "sci-fi"))
+	reg.Load(makeBookWithTags(t, 2, "Dune", "Frank Herbert", "sci-fi"))
 	fstest.NoChild(t, handle.results, "Dune")
 
 	// A client that clunks a second ctl fid carrying "close" must not take a

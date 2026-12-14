@@ -4,7 +4,7 @@ import (
 	"reflect"
 	"testing"
 
-	"github.com/ramblingenzyme/ebookfs/internal/testing/util"
+	"github.com/ramblingenzyme/ebookfs/internal/testing/libtest"
 	"github.com/ramblingenzyme/ebookfs/pkg/library"
 )
 
@@ -70,23 +70,11 @@ func TestFieldEdits(t *testing.T) {
 				return
 			}
 
-			b := util.MakeMutableBook(1, "T", "Author")
-			b.Meta.Tags = deref(got.Tags)
-			b.Subjects = deref(got.Subjects)
-			b.Contributors = deref(got.Contributors)
-			b.Authors = deref(got.Authors)
+			b := libtest.Book(t, libtest.Seed{ID: 1, Title: "T", Authors: []string{"Author"}, Edits: got})
 
-			if text := fields[tc.field].get(util.WrapBook(b)); text != tc.reads {
+			if text := fields[tc.field].get(b); text != tc.reads {
 				t.Errorf("get after the edit = %q, want %q", text, tc.reads)
 			}
 		})
 	}
-}
-
-func deref[T any](p *[]T) []T {
-	if p == nil {
-		return nil
-	}
-
-	return *p
 }
