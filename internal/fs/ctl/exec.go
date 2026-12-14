@@ -8,8 +8,8 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/ramblingenzyme/ebookfs/internal/book"
 	"github.com/ramblingenzyme/ebookfs/internal/fs/textfmt"
+	"github.com/ramblingenzyme/ebookfs/internal/util/sliceutil"
 	"github.com/ramblingenzyme/ebookfs/pkg/library"
 )
 
@@ -224,7 +224,7 @@ func renameAuthor(f *CtlFile, args []string) string {
 		// Renaming onto an author the book already has would duplicate it, so
 		// keeping the first of each name makes rename a merge, as rename-tag
 		// is. It also collapses duplicates the book already carried.
-		updated = book.FirstOf(updated, func(a library.Author) string { return a.Name })
+		updated = sliceutil.FirstOf(updated, func(a library.Author) string { return a.Name })
 
 		return &library.Edits{Authors: &updated}
 	})
@@ -297,7 +297,7 @@ func (f *CtlFile) editSelection(op string, query library.Query, editFn func(*lib
 		errs              []string
 	)
 
-	for _, id := range book.FirstOf(visit, func(id int64) int64 { return id }) {
+	for _, id := range sliceutil.FirstOf(visit, func(id int64) int64 { return id }) {
 		_, changed, err := f.lib.Update(id, editFn)
 		switch {
 		case err != nil:
