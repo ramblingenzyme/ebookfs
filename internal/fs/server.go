@@ -6,10 +6,12 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
+	"sync"
 	"time"
 
 	"github.com/ramblingenzyme/go9p"
 	"github.com/ramblingenzyme/go9p/fs"
+	"github.com/ramblingenzyme/go9p/proto"
 
 	"github.com/ramblingenzyme/ebookfs/internal/fs/ctl"
 	"github.com/ramblingenzyme/ebookfs/internal/fs/inbox"
@@ -117,8 +119,51 @@ func New(lib Library, cfg Config) (*Server, error) {
 	return &Server{
 		ebookfs:  ebookfs,
 		root:     root,
-		go9pSrv:  go9p.NewServer(ebookfs.Server()),
+		go9pSrv:  go9p.NewServer(&serialConns{Srv: ebookfs.Server()}),
 		listen:   cfg.Listen,
 		shutdown: search.Close,
 	}, nil
+}
+
+// serialConns works around two go9p v0.25.1 races. Drop each half once the
+// fork fixes it.
+//
+// NewConn runs on one goroutine per accepted connection and bumps an unguarded
+// id counter, so two clients connecting at once can share an id, and with it
+// the per-fid write buffers that id keys.
+//
+// Each message is handled on its own goroutine, so a Twalk can run before the
+// Tclunk sent ahead of it. plan9port's lib9pclient, and the 9fans client that
+// ports it, reuse a fid number once its Tclunk is sent, and such a walk fails
+// with "newfid already in use".
+type serialConns struct {
+	go9p.Srv
+	mu sync.Mutex
+}
+
+func (s *serialConns) NewConn() go9p.Conn {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	return s.Srv.NewConn()
+}
+
+// clunkGrace bounds the wait for a Tclunk already in flight. The handler
+// deletes the fid on entry, so a few scheduler turns are enough.
+const clunkGrace = 20 * time.Millisecond
+
+// ponytail: retrying guesses that a clunk is in flight; a client that really
+// reuses a live fid waits clunkGrace before its error. Handling fid-table
+// messages in arrival order in the fork removes the guess.
+func (s *serialConns) Walk(c go9p.Conn, t *proto.TWalk) (proto.FCall, error) {
+	deadline := time.Now().Add(clunkGrace)
+
+	for {
+		resp, err := s.Srv.Walk(c, t)
+		if e, ok := resp.(*proto.RError); !ok || e.Ename != "newfid already in use" || time.Now().After(deadline) {
+			return resp, err
+		}
+
+		time.Sleep(time.Millisecond)
+	}
 }
