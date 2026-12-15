@@ -5,6 +5,8 @@ import (
 	"strings"
 
 	"github.com/ramblingenzyme/go9p/fs"
+
+	"github.com/ramblingenzyme/ebookfs/internal/fs/vfile"
 )
 
 // The help file's fixed halves. The command entries between them are rendered
@@ -77,6 +79,8 @@ func helpText() string {
 	return b.String()
 }
 
-func NewHelpFile(f *fs.FS) *fs.StaticFile {
-	return fs.NewStaticFile(newStat(f, "help", 0o444), []byte(helpText()))
+func NewHelpFile(f *fs.FS) *vfile.SnapshotFile {
+	help := vfile.NewSnapshotFile(newStat(f, "help", 0o444), func() ([]byte, error) { return []byte(helpText()), nil })
+
+	return &help
 }

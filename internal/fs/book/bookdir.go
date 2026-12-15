@@ -69,10 +69,7 @@ func NewBookDir(f *fs.FS, lib ContentReader, edit func(int64, library.Edits) (*l
 	}
 	d.book.Store(book)
 
-	vfile.AddChild(&d.StaticDir, fs.NewStaticFile(
-		newStat(f, "id", 0o444),
-		fmt.Appendf(nil, "%d\n", book.ID()),
-	))
+	vfile.AddChild(&d.StaticDir, newFieldFile(newStat(f, "id", 0o444), func() string { return fmt.Sprint(book.ID()) }, nil))
 
 	// Child files read through d.Book so they always see the current snapshot,
 	// not the one captured at construction.
