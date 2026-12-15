@@ -45,23 +45,31 @@ func disambiguatedName(b *library.Book) string {
 
 func (d *bookListDir) Add(dir *book.BookDir) {
 	b := dir.Book()
-	// Keyed by the name the child actually carries: BookDir.Stat reports a
-	// PathSafe title, so looking up the raw one would miss the collision and
-	// entries would name a child that cannot be deleted.
-	name := naming.PathSafe(b.Title())
-	if child, ok := d.Children()[name]; ok && child != dir {
+
+	name := d.entryName(b)
+	if name != naming.PathSafe(b.Title()) {
 		vfile.AddChild(d, &namedBookDir{
 			BookDir:  dir,
 			baseStat: dir.Stat(),
 			name:     disambiguatedName,
 		})
-		d.entries[b.ID()] = disambiguatedName(b)
-
-		return
+	} else {
+		vfile.AddChild(d, dir)
 	}
 
-	vfile.AddChild(d, dir)
 	d.entries[b.ID()] = name
+}
+
+// entryName is the name Add gives b: its title, unless another book holds
+// it. The lookup uses the PathSafe title, since that is the name BookDir.Stat
+// reports; the raw one would miss the collision.
+func (d *bookListDir) entryName(b *library.Book) string {
+	name := naming.PathSafe(b.Title())
+	if child, ok := d.Children()[name].(interface{ Book() *library.Book }); ok && child.Book().ID() != b.ID() {
+		return disambiguatedName(b)
+	}
+
+	return name
 }
 
 func (d *bookListDir) Remove(dir *book.BookDir) {
@@ -70,6 +78,14 @@ func (d *bookListDir) Remove(dir *book.BookDir) {
 		d.DeleteChild(name)
 		delete(d.entries, id)
 	}
+}
+
+// Unmoved holds when the book is listed under the name Add would give it now.
+// A view that embeds bookListDir but filters or ranks its books must override
+// it, or an edit that changes membership skips the re-filing.
+func (d *bookListDir) Unmoved(old, updated *library.Book) bool {
+	name, ok := d.entries[old.ID()]
+	return ok && name == d.entryName(updated)
 }
 
 func (d *bookListDir) clear() {

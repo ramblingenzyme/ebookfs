@@ -153,6 +153,18 @@ func newSearchResultsDir(stat *proto.Stat) *searchResultsDir {
 	}
 }
 
+func (d *searchResultsDir) Unmoved(old, updated *library.Book) bool {
+	d.mu.RLock()
+	fn := d.matchesFn
+	d.mu.RUnlock()
+
+	if fn == nil || !fn(old) {
+		return fn == nil || !fn(updated)
+	}
+
+	return fn(updated) && d.bookListDir.Unmoved(old, updated)
+}
+
 func (d *searchResultsDir) Add(dir *book.BookDir) {
 	d.mu.RLock()
 	fn := d.matchesFn

@@ -29,6 +29,14 @@ type BookView interface {
 	Remove(dir *book.BookDir)
 }
 
+// placed is a BookView that can tell whether an edit moves a book within it.
+// commit skips its Remove and Add when Unmoved holds, so a 9P walk during the
+// edit still finds the book. A view without it is always re-filed. Unmoved
+// runs before the snapshot swap, so the view still holds old.
+type placed interface {
+	Unmoved(old, updated *library.Book) bool
+}
+
 // BookRegistry is the single authority on id → *book.BookDir and the
 // orchestrator of every change to the served tree.
 //
@@ -162,15 +170,26 @@ func (r *BookRegistry) remove(bookID int64) {
 
 // commit brackets a snapshot replacement with view removal and re-addition.
 // Callers hold r.mu; each view sees the old snapshot on Remove and the new
-// snapshot on Add.
+// snapshot on Add. Walks do not take r.mu, so the book is missing from a
+// re-filed view until its Add.
 func (r *BookRegistry) commit(dir *book.BookDir, updated *library.Book) {
+	old := dir.Book()
+
+	var moved []BookView
+
 	for _, v := range r.views {
+		if p, ok := v.(placed); !ok || !p.Unmoved(old, updated) {
+			moved = append(moved, v)
+		}
+	}
+
+	for _, v := range moved {
 		v.Remove(dir)
 	}
 
 	dir.SetSnapshot(updated)
 
-	for _, v := range r.views {
+	for _, v := range moved {
 		v.Add(dir)
 	}
 }

@@ -5,6 +5,7 @@ import (
 
 	"github.com/ramblingenzyme/ebookfs/internal/fs/book"
 	"github.com/ramblingenzyme/ebookfs/internal/fs/registry"
+	"github.com/ramblingenzyme/ebookfs/pkg/library"
 )
 
 // recentLimit is how many books recent/ shows, newest first.
@@ -50,6 +51,11 @@ func (d *recentDir) Add(dir *book.BookDir) {
 	})
 	d.all = slices.Insert(d.all, i, dir)
 	d.refresh()
+}
+
+func (d *recentDir) Unmoved(old, updated *library.Book) bool {
+	_, visible := d.visible[old.ID()]
+	return old.DateAdded().Equal(updated.DateAdded()) && (!visible || d.bookListDir.Unmoved(old, updated))
 }
 
 func (d *recentDir) Remove(dir *book.BookDir) {

@@ -1,6 +1,8 @@
 package views
 
 import (
+	"slices"
+
 	"github.com/ramblingenzyme/go9p/fs"
 	"github.com/ramblingenzyme/go9p/proto"
 
@@ -145,6 +147,27 @@ func (d *keyedDir) Add(dir *book.BookDir) {
 	for _, name := range d.entryNames(dir.Book()) {
 		d.childDir(name, d.factory).(registry.BookView).Add(dir)
 	}
+}
+
+// Unmoved holds when the book keeps its keys and each group's listing keeps
+// its entry.
+func (d *keyedDir) Unmoved(old, updated *library.Book) bool {
+	names := d.entryNames(old)
+	if !slices.Equal(names, d.entryNames(updated)) {
+		return false
+	}
+
+	children := d.Children()
+	for _, name := range names {
+		child, ok := children[name].(interface {
+			Unmoved(old, updated *library.Book) bool
+		})
+		if !ok || !child.Unmoved(old, updated) {
+			return false
+		}
+	}
+
+	return true
 }
 
 func (d *keyedDir) Remove(dir *book.BookDir) {

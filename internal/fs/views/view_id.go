@@ -42,6 +42,10 @@ func (d *byIDDir) Add(dir *book.BookDir) {
 	}))
 }
 
+// Unmoved always holds: an id never changes, and Stat computes the rest of
+// the name live.
+func (d *byIDDir) Unmoved(_, _ *library.Book) bool { return true }
+
 func (d *byIDDir) Remove(dir *book.BookDir) {
 	d.StaticDir.DeleteChild(idEntryName(dir.Book(), &d.pad))
 }

@@ -76,6 +76,13 @@ func (s *seriesBookListDir) Add(dir *book.BookDir) {
 	s.repad()
 }
 
+// Unmoved holds while the position is unchanged, since it alone sets the pad.
+// Stat computes the rest of the name live.
+func (s *seriesBookListDir) Unmoved(old, updated *library.Book) bool {
+	_, ok := s.children[old.ID()]
+	return ok && old.SeriesIndex() == updated.SeriesIndex()
+}
+
 func (s *seriesBookListDir) Remove(dir *book.BookDir) {
 	id := dir.Book().ID()
 	n, ok := s.children[id]
