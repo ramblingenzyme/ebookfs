@@ -12,10 +12,10 @@ import (
 // its caller.
 //
 // FAT forbids \ : * ? " < > | and every control character, so fatComponent
-// replaces the first set with '-' and drops control characters. POSIX and 9P
-// bar only '/' and NUL, so pathComponent drops no more than that: a name is
-// metadata stored as the file wrote it (EPUB 3.3 §5.5.2), and removing a
-// character the destination accepts loses part of it.
+// replaces the first set with '-' and drops control characters. 9P bars only
+// '/' and NUL, so pathComponent drops no more than that: a name is metadata
+// stored as the file wrote it (EPUB 3.3 §5.5.2), and removing a character the
+// destination accepts loses part of it.
 //
 // Both trim leading and trailing dots, spaces and tabs. FAT allows no trailing
 // space or period, and a leading ".." lets filepath.Join walk out of the
@@ -46,9 +46,9 @@ func pathComponent(s string) string {
 	return strings.Trim(strings.ReplaceAll(s, pathForbidden, "-"), trimmed)
 }
 
-// ForFAT makes s safe for use as a filename on a FAT filesystem, which an epub
-// is copied to directly on a Kobo. Like PathSafe, it cannot fail: a value that
-// sanitizes away entirely becomes "_".
+// ForFAT makes s safe as a file or directory name on a FAT filesystem, which
+// most USB sticks and SD cards carry and a Kobo reads epubs from. Like
+// PathSafe, it cannot fail: a value that sanitizes away entirely becomes "_".
 func ForFAT(s string) string {
 	if out := fatComponent(s); out != "" {
 		return out
@@ -57,10 +57,10 @@ func ForFAT(s string) string {
 	return "_"
 }
 
-// PathSafe makes s usable as a single path component, for a library directory
-// or a 9P entry. It cannot fail: a value that trims away entirely becomes "_"
-// rather than an error, so callers need no fallback. NamesNothing reports that
-// case ahead of time, for a caller that would rather refuse the value.
+// PathSafe makes s usable as a single path component, for a 9P entry. It
+// cannot fail: a value that trims away entirely becomes "_" rather than an
+// error, so callers need no fallback. NamesNothing reports that case ahead of
+// time, for a caller that would rather refuse the value.
 func PathSafe(s string) string {
 	if out := pathComponent(s); out != "" {
 		return out

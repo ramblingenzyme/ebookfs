@@ -36,14 +36,13 @@ func bookFilename(authors []book.Author, title string, format book.Format) strin
 }
 
 func authorDirName(authors []book.Author) string {
-	return fitName(naming.PathSafe(book.JoinAuthors(authors, book.AuthorSep)), "")
+	return fitName(naming.ForFAT(book.JoinAuthors(authors, book.AuthorSep)), "")
 }
 
-// Both components are made path-safe, since a '/' in a title or an author name
-// would otherwise split one directory into two. bookFilename does its own,
-// stricter pass for the file itself.
+// Both components follow FAT's rules, so the library copies whole onto the
+// FAT media most USB sticks and SD cards carry.
 func canonicalDir(authors []book.Author, title string, id int64) string {
-	return filepath.Join(authorDirName(authors), fitName(naming.PathSafe(title), fmt.Sprintf(" (%d)", id)))
+	return filepath.Join(authorDirName(authors), fitName(naming.ForFAT(title), fmt.Sprintf(" (%d)", id)))
 }
 
 // nameMax is Linux's NAME_MAX. A byte cap also satisfies FAT's 255 UTF-16

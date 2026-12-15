@@ -162,7 +162,7 @@ func removeIfEmpty(dir string) error {
 	return nil
 }
 
-// trashDirName cannot collide with an author directory, since naming.PathSafe
+// trashDirName cannot collide with an author directory, since naming.ForFAT
 // trims leading dots.
 const trashDirName = ".trash"
 

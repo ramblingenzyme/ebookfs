@@ -40,7 +40,7 @@ func TestLayout(t *testing.T) {
 			"colon in title",
 			[]book.Author{{Name: "Alice"}},
 			"Title: Sub",
-			"Alice/Title: Sub (1)/Title- Sub - Alice.epub",
+			"Alice/Title- Sub (1)/Title- Sub - Alice.epub",
 		},
 		{
 			"slash in author",
