@@ -21,10 +21,13 @@ type WriteBuffer struct {
 	mu   sync.Mutex
 	max  uint64
 	bufs map[uint64][]byte
+	// overflowed holds a fid that wrote past max. Its earlier writes are a
+	// prefix of what the client meant, so Commit refuses them.
+	overflowed map[uint64]bool
 }
 
 func NewWriteBuffer(max uint64) WriteBuffer {
-	return WriteBuffer{max: max, bufs: make(map[uint64][]byte)}
+	return WriteBuffer{max: max, bufs: make(map[uint64][]byte), overflowed: make(map[uint64]bool)}
 }
 
 // Write applies one 9P write at offset. A non-nil seed gives fid's buffer its
@@ -38,12 +41,13 @@ func (w *WriteBuffer) Write(fid uint64, offset uint64, data []byte, seed func() 
 	}
 	// Overflow-safe cap: offset is a client-controlled uint64, so offset+len can
 	// wrap past the check. Bound each term against the cap instead of the sum.
-	if offset > w.max || uint64(len(data)) > w.max-offset {
-		return 0, fmt.Errorf("write exceeds file size limit (%d bytes)", w.max)
-	}
-
 	w.mu.Lock()
 	defer w.mu.Unlock()
+
+	if offset > w.max || uint64(len(data)) > w.max-offset {
+		w.overflowed[fid] = true
+		return 0, w.overflowErr()
+	}
 
 	buf, exists := w.bufs[fid]
 	if !exists && seed != nil {
@@ -66,21 +70,31 @@ func (w *WriteBuffer) Write(fid uint64, offset uint64, data []byte, seed func() 
 	return uint32(len(data)), nil
 }
 
+func (w *WriteBuffer) overflowErr() error {
+	return fmt.Errorf("write exceeds file size limit (%d bytes)", w.max)
+}
+
 // take removes and returns fid's accumulated buffer; nil if fid never wrote.
-func (w *WriteBuffer) take(fid uint64) []byte {
+func (w *WriteBuffer) take(fid uint64) (buf []byte, overflowed bool) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 
-	buf := w.bufs[fid]
+	buf, overflowed = w.bufs[fid], w.overflowed[fid]
 	delete(w.bufs, fid)
+	delete(w.overflowed, fid)
 
-	return buf
+	return buf, overflowed
 }
 
 // Commit hands the buffer to commit and returns its error, unless the fid
-// never wrote. The buffer is removed whether or not commit is called.
+// never wrote or wrote past the cap. The buffer is removed whether or not
+// commit is called.
 func (w *WriteBuffer) Commit(fid uint64, commit func([]byte) error) error {
-	buf := w.take(fid)
+	buf, overflowed := w.take(fid)
+	if overflowed {
+		return w.overflowErr()
+	}
+
 	if len(buf) == 0 {
 		return nil
 	}

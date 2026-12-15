@@ -51,7 +51,7 @@ func TestWriteBufferAccumulates(t *testing.T) {
 				}
 			}
 
-			if got := string(w.take(1)); got != tc.want {
+			if got := string(taken(&w, 1)); got != tc.want {
 				t.Errorf("buffer = %q, want %q", got, tc.want)
 			}
 		})
@@ -67,7 +67,7 @@ func TestWriteBufferSeed(t *testing.T) {
 		w := NewWriteBuffer(4096)
 		mustWrite(t, &w, 1, 4, "XXXX", seed)
 
-		if got := string(w.take(1)); got != "origXXXX" {
+		if got := string(taken(&w, 1)); got != "origXXXX" {
 			t.Errorf("buffer = %q, want %q", got, "origXXXX")
 		}
 	})
@@ -79,7 +79,7 @@ func TestWriteBufferSeed(t *testing.T) {
 		w := NewWriteBuffer(4096)
 		mustWrite(t, &w, 1, 0, "new", seed)
 
-		if got := string(w.take(1)); got != "new" {
+		if got := string(taken(&w, 1)); got != "new" {
 			t.Errorf("buffer = %q, want %q — residual seed content leaked through", got, "new")
 		}
 	})
@@ -110,7 +110,7 @@ func TestWriteBufferEmptyWrite(t *testing.T) {
 		t.Errorf("Write(nil) = (%d, %v), want (0, nil)", n, err)
 	}
 
-	if got := w.take(1); got != nil {
+	if got := taken(&w, 1); got != nil {
 		t.Errorf("take = %q, want nil — an empty write must not create a buffer", got)
 	}
 
@@ -121,7 +121,7 @@ func TestWriteBufferEmptyWrite(t *testing.T) {
 	mustWrite(t, &seeded, 1, 0, "", nil)
 	mustWrite(t, &seeded, 1, 4, "XXXX", func() []byte { return []byte("original") })
 
-	if got := string(seeded.take(1)); got != "origXXXX" {
+	if got := string(taken(&seeded, 1)); got != "origXXXX" {
 		t.Errorf("buffer = %q, want %q — the empty write consumed the seed", got, "origXXXX")
 	}
 }
@@ -252,11 +252,16 @@ func TestWriteBufferPerFidIsolation(t *testing.T) {
 	mustWrite(t, &w, 1, 0, "first", nil)
 	mustWrite(t, &w, 2, 0, "second", nil)
 
-	if got := string(w.take(1)); got != "first" {
+	if got := string(taken(&w, 1)); got != "first" {
 		t.Errorf("fid 1 buffer = %q, want %q", got, "first")
 	}
 
-	if got := string(w.take(2)); got != "second" {
+	if got := string(taken(&w, 2)); got != "second" {
 		t.Errorf("fid 2 buffer = %q, want %q — taking one fid disturbed the other", got, "second")
 	}
+}
+
+func taken(w *WriteBuffer, fid uint64) []byte {
+	buf, _ := w.take(fid)
+	return buf
 }
