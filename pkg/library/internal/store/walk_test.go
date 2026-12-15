@@ -1,8 +1,6 @@
 package store
 
 import (
-	"errors"
-	"io/fs"
 	"os"
 	"path/filepath"
 	"testing"
@@ -43,10 +41,12 @@ func TestWalk(t *testing.T) {
 }
 
 // A book directory a reader can list but not search fails meta.toml's stat
-// with EACCES. Taken as "not a book", it dropped the book on reindex.
-func TestWalkFailsOnUnsearchableBookDir(t *testing.T) {
+// with EACCES. The rest of the library still opens, and the book returns on
+// the first reindex after its directory is readable again.
+func TestWalkSkipsUnsearchableBookDir(t *testing.T) {
 	s, root := newStore(t)
 	writeBook(t, root, "Author, A/Book One (1)", "Book One - A.epub", "book1", &book.Meta{ID: 1})
+	writeBook(t, root, "Author, B/Book Two (2)", "Book Two - B.epub", "book2", &book.Meta{ID: 2})
 	dir := filepath.Join(root, "Author, A/Book One (1)")
 	if err := os.Chmod(dir, 0o644); err != nil {
 		t.Skip("cannot chmod book dir:", err)
@@ -58,7 +58,12 @@ func TestWalkFailsOnUnsearchableBookDir(t *testing.T) {
 		t.Skip("permissions not enforced, as for root")
 	}
 
-	if _, err := s.Walk(); !errors.Is(err, fs.ErrPermission) {
-		t.Errorf("Walk: err = %v, want a permission error", err)
+	entries, err := s.Walk()
+	if err != nil {
+		t.Fatalf("Walk: %v, want the unreadable directory skipped", err)
+	}
+
+	if len(entries) != 1 || entries[0].Dir() != "Author, B/Book Two (2)" {
+		t.Errorf("Walk = %v, want only Book Two", entries)
 	}
 }
