@@ -35,27 +35,6 @@ type BookPath struct {
 	Info drift.PathInfo
 }
 
-// ensureSchema discards the index, which is safe because it is derived from
-// the filesystem (adrs/0002-filesystem-as-source-of-truth.md) and the caller rebuilds it.
-func (idx *Index) ensureSchema() error {
-	v, err := idx.getSchemaVersion()
-	if err != nil {
-		return err
-	}
-
-	if v != schemaVersion {
-		if err := idx.dropAllTables(); err != nil {
-			return fmt.Errorf("resetting index schema: %w", err)
-		}
-
-		if _, err := idx.db.ExecContext(idx.ctx, schema); err != nil {
-			return fmt.Errorf("resetting index schema: %w", err)
-		}
-	}
-
-	return nil
-}
-
 func (idx *Index) rebuildTx(books []BookPath, skipped map[string]drift.PathInfo, maxID int64) error {
 	opID := newOpID()
 	if err := idx.wq.InsertPendingOp(idx.ctx, opID); err != nil {
@@ -120,8 +99,11 @@ func (idx *Index) insertSkipped(q *dbsqlc.Queries, skipped map[string]drift.Path
 // forgetting it, so AllPathInfo can report every path the rebuild accounted
 // for. maxID advances the id sequence past every reindexed id.
 func (idx *Index) Rebuild(books []BookPath, skipped map[string]drift.PathInfo, maxID int64) error {
-	if err := idx.ensureSchema(); err != nil {
-		return err
+	// A rebuild discards the index whatever state it is in, so it also
+	// repairs a damaged one. The index is derived from the filesystem
+	// (adrs/0002-filesystem-as-source-of-truth.md), so nothing is lost.
+	if err := resetSchema(idx.ctx, idx.db); err != nil {
+		return fmt.Errorf("resetting index schema: %w", err)
 	}
 
 	if err := idx.rebuildTx(books, skipped, maxID); err != nil {

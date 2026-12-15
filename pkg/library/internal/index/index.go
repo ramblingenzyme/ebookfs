@@ -176,11 +176,13 @@ func openWriter(path string, fsType fsutil.FSType) (*sql.DB, error) {
 	}
 
 	if v == 0 {
-		// Fresh database: apply the schema but leave user_version at 0 so
+		// Unstamped: apply the schema but leave user_version at 0 so
 		// NeedsReindex forces the first reindex. An empty pending_ops table is
 		// the normal clean state and cannot distinguish a fresh index from a
 		// completed one, so Rebuild is left as the sole version-stamper.
-		if _, err := db.Exec(schema); err != nil {
+		//
+		// The reset also clears tables a first rebuild left when it failed.
+		if err := resetSchema(context.Background(), db); err != nil {
 			db.Close()
 			return nil, fmt.Errorf("applying schema: %w", err)
 		}
@@ -189,8 +191,10 @@ func openWriter(path string, fsType fsutil.FSType) (*sql.DB, error) {
 	return db, nil
 }
 
-func (idx *Index) dropAllTables() error {
-	rows, err := idx.db.QueryContext(idx.ctx, `SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'`)
+// resetSchema drops every table and applies the schema, leaving an empty index
+// whatever state the old one was in.
+func resetSchema(ctx context.Context, db *sql.DB) error {
+	rows, err := db.QueryContext(ctx, `SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'`)
 	if err != nil {
 		return err
 	}
@@ -211,21 +215,23 @@ func (idx *Index) dropAllTables() error {
 		return err
 	}
 
-	if _, err := idx.db.ExecContext(idx.ctx, `PRAGMA foreign_keys=OFF`); err != nil {
+	if _, err := db.ExecContext(ctx, `PRAGMA foreign_keys=OFF`); err != nil {
 		return err
 	}
 
 	for _, t := range tables {
-		if _, err := idx.db.ExecContext(idx.ctx, `DROP TABLE IF EXISTS `+t); err != nil {
+		if _, err := db.ExecContext(ctx, `DROP TABLE IF EXISTS `+t); err != nil {
 			return err
 		}
 	}
 
-	if _, err := idx.db.ExecContext(idx.ctx, `PRAGMA foreign_keys=ON`); err != nil {
+	if _, err := db.ExecContext(ctx, `PRAGMA foreign_keys=ON`); err != nil {
 		return err
 	}
 
-	return nil
+	_, err = db.ExecContext(ctx, schema)
+
+	return err
 }
 
 func (idx *Index) Close() error {

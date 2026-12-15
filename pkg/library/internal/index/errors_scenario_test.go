@@ -1,7 +1,7 @@
 // Error propagation, swept across the package rather than per function. Two
 // failures are injected and every path that should surface them is driven in
 // one table each: a closed database (NextID, MarkPending, Put, Delete, Rebuild,
-// NeedsReindex, dropAllTables) and a rolled-back transaction (insertBook,
+// NeedsReindex, resetSchema) and a rolled-back transaction (insertBook,
 // putBook, writeBook, putRelations and its four writers, deleteBook).
 //
 // The rule is that no write path swallows a database error.
@@ -53,8 +53,8 @@ func TestClosedIndexSurfacesErrors(t *testing.T) {
 		{"NeedsReindex", func(t *testing.T, idx *Index) func() error {
 			return func() error { _, err := idx.NeedsReindex(); return err }
 		}},
-		{"dropAllTables", func(t *testing.T, idx *Index) func() error {
-			return idx.dropAllTables
+		{"resetSchema", func(t *testing.T, idx *Index) func() error {
+			return func() error { return resetSchema(idx.ctx, idx.db) }
 		}},
 	}
 	for _, tc := range tests {
