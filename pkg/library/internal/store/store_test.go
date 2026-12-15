@@ -239,11 +239,11 @@ func TestIngestSurfacesWriteMetaFailure(t *testing.T) {
 	}
 }
 
-// The earlier failure: nothing to move into place. The book directory is
-// created before the rename is attempted, so the error is surfaced rather than
-// leaving a half-built book behind.
+// The earlier failure: nothing to move into place. meta.toml is already
+// written by then, so what is left is a directory with no book file, which
+// Walk skips.
 func TestIngestMissingStagedEpub(t *testing.T) {
-	s, root := newStore(t)
+	s, _ := newStore(t)
 
 	loc := book.File{Path: filepath.Join("Alice/Title (1)", "Title - Alice.epub")}
 
@@ -252,7 +252,12 @@ func TestIngestMissingStagedEpub(t *testing.T) {
 		t.Fatal("Ingest succeeded with no staged epub, want the failure surfaced")
 	}
 
-	if _, err := os.Stat(filepath.Join(root, loc.Dir(), metaFilename)); !os.IsNotExist(err) {
-		t.Error("meta.toml was written despite the epub never arriving")
+	entries, err := s.Walk()
+	if err != nil {
+		t.Fatalf("Walk: %v", err)
+	}
+
+	if len(entries) != 0 {
+		t.Errorf("Walk found %v after a failed ingest, want nothing", entries)
 	}
 }

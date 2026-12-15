@@ -217,11 +217,13 @@ func (s *Store) Ingest(srcPath string, loc book.File, meta book.Meta) (book.Meta
 		return meta, drift.PathInfo{}, err
 	}
 
-	if err := atomicfs.Rename(srcPath, filepath.Join(dir, loc.Filename())); err != nil {
+	// meta.toml goes first, since Walk ignores a directory without one. A book
+	// file placed before a failed meta write would sit where no reindex finds it.
+	if err := s.writeMeta(loc, &meta); err != nil {
 		return meta, drift.PathInfo{}, err
 	}
 
-	if err := s.writeMeta(loc, &meta); err != nil {
+	if err := atomicfs.Rename(srcPath, filepath.Join(dir, loc.Filename())); err != nil {
 		return meta, drift.PathInfo{}, err
 	}
 
