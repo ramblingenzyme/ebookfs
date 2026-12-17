@@ -89,38 +89,57 @@ type ninePClient struct {
 func (p ninePClient) read(name string) string {
 	p.t.Helper()
 
-	f, err := p.fs.Open(name, plan9.OREAD)
+	data, err := p.readFile(name)
 	if err != nil {
-		p.t.Fatalf("open %s: %v", name, err)
-	}
-	defer f.Close()
-
-	data, err := io.ReadAll(f)
-	if err != nil {
-		p.t.Fatalf("read %s: %v", name, err)
+		p.t.Fatal(err)
 	}
 
 	return string(data)
 }
 
-// write truncates, and commits on close, so its error is the edit's.
-func (p ninePClient) write(name, data string, create bool) error {
+// readFile is read for a goroutine, which must not call Fatal.
+func (p ninePClient) readFile(name string) ([]byte, error) {
+	f, err := p.fs.Open(name, plan9.OREAD)
+	if err != nil {
+		return nil, fmt.Errorf("open %s: %w", name, err)
+	}
+	defer f.Close()
+
+	data, err := io.ReadAll(f)
+	if err != nil {
+		return nil, fmt.Errorf("read %s: %w", name, err)
+	}
+
+	return data, nil
+}
+
+// write commits on close, so its error is the edit's. Without trunc it
+// writes at the end, as an appending client would.
+func (p ninePClient) write(name, data string, create, trunc bool) error {
 	var (
 		f   *client.Fid
 		err error
 	)
 
-	if create {
+	switch {
+	case create:
 		f, err = p.fs.Create(name, plan9.OWRITE, 0o644)
-	} else {
+	case trunc:
 		f, err = p.fs.Open(name, plan9.OWRITE|plan9.OTRUNC)
+	default:
+		f, err = p.fs.Open(name, plan9.OWRITE)
 	}
 
 	if err != nil {
 		return err
 	}
 
-	if _, err := f.Write([]byte(data)); err != nil {
+	off := int64(0)
+	if st, _ := f.Stat(); !trunc && !create {
+		off = int64(st.Length)
+	}
+
+	if _, err := f.WriteAt([]byte(data), off); err != nil {
 		f.Close()
 		return err
 	}

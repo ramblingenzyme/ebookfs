@@ -44,3 +44,5 @@ func mustIngest(t *testing.T, l *library.Library, opf string) *library.Book {
 
 	return b
 }
+
+func errOf[T any](_ T, err error) error { return err }

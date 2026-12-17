@@ -88,7 +88,8 @@ linters:
       # Close and Remove on cleanup paths. Write paths check Close explicitly.
       - std-error-handling
     rules:
-      # A table-driven test is long by design.
+      # A test walks one flow end to end, so splitting it to cut branches
+      # scatters the steps a failure needs read together.
       - path: (_test\.go|internal/testing/)
         linters:
           - cyclop

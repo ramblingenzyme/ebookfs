@@ -5,6 +5,214 @@ import (
 	"testing"
 )
 
+func TestExpand(t *testing.T) {
+	bindings := map[string]string{
+		"media":  "http://www.idpf.org/epub/vocab/overlays/#",
+		"dc":     "http://purl.org/dc/elements/1.1/",
+		"custom": "http://example.com/",
+	}
+
+	targets := []struct {
+		in   string
+		bind map[string]string
+		want string
+	}{
+		{"media:active-class", bindings, "http://www.idpf.org/epub/vocab/overlays/#active-class"},
+		{"media:active-class", map[string]string{}, "media:active-class"},
+		{"plainname", bindings, "plainname"},
+		{"custom:", bindings, "http://example.com/"},
+		{"dc:title", bindings, "http://purl.org/dc/elements/1.1/title"},
+		{"unknown:thing", bindings, "unknown:thing"},
+	}
+
+	for _, tc := range targets {
+		got := expand(tc.in, tc.bind)
+		if got != tc.want {
+			t.Errorf("expand(%q) = %q, want %q", tc.in, got, tc.want)
+		}
+	}
+}
+
+func TestRefine(t *testing.T) {
+	doc := `<?xml version="1.0"?>
+<package version="3.0" xmlns="http://www.idpf.org/2007/opf"
+         prefix="belongs-to-collection: http://purl.org/dc/terms/isPartOf">
+  <metadata>
+    <dc:identifier xmlns:dc="http://purl.org/dc/elements/1.1/" id="uid">urn:uuid:1</dc:identifier>
+    <dc:title xmlns:dc="http://purl.org/dc/elements/1.1/">Book</dc:title>
+    <meta refines="#uid" property="belongs-to-collection">Series</meta>
+  </metadata>
+</package>`
+
+	d, err := Parse([]byte(doc))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Find the title slot and create a Refine.
+	el := d.DC("title")
+	r := el.Refine("belongs-to-collection")
+
+	// Title slot has no id, so refine won't find it.
+	if r.Exists() {
+		t.Error("title has no id, refine should not exist")
+	}
+
+	// The identifier slot does have an id.
+	idEl := d.DC("identifier")
+	r = idEl.Refine("belongs-to-collection")
+
+	if !r.Exists() {
+		t.Error("identifier's refine should exist")
+	}
+
+	if got := r.Get(); got != "Series" {
+		t.Errorf("Get = %q", got)
+	}
+}
+
+func TestEnsureIDMinting(t *testing.T) {
+	doc := `<?xml version="1.0"?>
+<package version="3.0" xmlns="http://www.idpf.org/2007/opf">
+  <metadata>
+    <dc:identifier xmlns:dc="http://purl.org/dc/elements/1.1/">urn:uuid:test</dc:identifier>
+    <dc:creator xmlns:dc="http://purl.org/dc/elements/1.1/">Author</dc:creator>
+    <dc:creator xmlns:dc="http://purl.org/dc/elements/1.1/">Author2</dc:creator>
+  </metadata>
+</package>`
+
+	d, err := Parse([]byte(doc))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Both creators have no ID yet.
+	c1 := d.DC("creator")
+	c2 := d.DCAll("creator")[1]
+
+	id1 := c1.mintID()
+	if id1 == "" {
+		t.Fatal("mintID returned empty")
+	}
+
+	id2 := c2.mintID()
+	if id2 == "" {
+		t.Fatal("mintID returned empty")
+	}
+
+	if id1 == id2 {
+		t.Error("two elements should get different IDs")
+	}
+}
+
+func TestPutEmptyClears(t *testing.T) {
+	doc := `<?xml version="1.0"?>
+<package version="3.0" xmlns="http://www.idpf.org/2007/opf">
+  <metadata>
+    <dc:identifier xmlns:dc="http://purl.org/dc/elements/1.1/" id="x">old</dc:identifier>
+    <meta refines="#x" property="role">aut</meta>
+  </metadata>
+</package>`
+	d, _ := Parse([]byte(doc))
+	el := d.DC("identifier")
+	r := el.Refine("role")
+
+	if !r.Exists() {
+		t.Fatal("precondition: refine should exist")
+	}
+
+	Put(r, "")
+
+	if r.Exists() {
+		t.Error("Put empty should clear")
+	}
+}
+
+func TestNsPrefixRebind(t *testing.T) {
+	// A document using a non-standard prefix for the OPF namespace.
+	doc := `<?xml version="1.0"?>
+<package version="3.0" xmlns="http://www.idpf.org/2007/opf"
+         xmlns:xopf="http://www.idpf.org/2007/opf">
+  <metadata>
+    <dc:title xmlns:dc="http://purl.org/dc/elements/1.1/">T</dc:title>
+  </metadata>
+</package>`
+
+	d, err := Parse([]byte(doc))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if got := d.ns.opf(); got != "xopf" {
+		t.Errorf("opf() = %q, want xopf", got)
+	}
+}
+
+func TestRefineSetValues(t *testing.T) {
+	doc := `<?xml version="1.0"?>
+<package version="3.0" xmlns="http://www.idpf.org/2007/opf"
+         prefix="media: http://www.idpf.org/epub/vocab/overlays/#">
+  <metadata>
+    <dc:identifier xmlns:dc="http://purl.org/dc/elements/1.1/" id="uid">x</dc:identifier>
+  </metadata>
+</package>`
+	d, _ := Parse([]byte(doc))
+	el := d.DC("identifier")
+	r := el.Refine("media:active-class")
+	r.SetValues([]string{"a", "b", "c"}, "")
+	vals := r.Values()
+	if len(vals) != 3 {
+		t.Errorf("expected 3 values, got %v", vals)
+	}
+}
+
+func TestRefineSchemed(t *testing.T) {
+	doc := `<?xml version="1.0"?>
+<package version="3.0" xmlns="http://www.idpf.org/2007/opf">
+  <metadata>
+    <dc:identifier xmlns:dc="http://purl.org/dc/elements/1.1/" id="uid">x</dc:identifier>
+    <meta refines="#uid" property="belongs-to-collection" scheme="dcterms:collection-type">series</meta>
+    <meta refines="#uid" property="belongs-to-collection">Other</meta>
+  </metadata>
+</package>`
+	d, _ := Parse([]byte(doc))
+	el := d.DC("identifier")
+
+	// Unschemed only.
+	r := el.Refine("belongs-to-collection").Unschemed()
+	if got := r.Get(); got != "Other" {
+		t.Errorf("Unschemed Get = %q", got)
+	}
+
+	// Schemed.
+	r2 := el.Refine("belongs-to-collection").Schemed("dcterms:collection-type")
+	if got := r2.Get(); got != "series" {
+		t.Errorf("Schemed Get = %q", got)
+	}
+}
+
+func TestPutClearsSlot(t *testing.T) {
+	doc := `<?xml version="1.0"?>
+<package version="3.0" xmlns="http://www.idpf.org/2007/opf">
+  <metadata>
+    <dc:title xmlns:dc="http://purl.org/dc/elements/1.1/">T</dc:title>
+    <dc:rights xmlns:dc="http://purl.org/dc/elements/1.1/">MIT</dc:rights>
+  </metadata>
+</package>`
+	d, _ := Parse([]byte(doc))
+	// DC("rights") is a Slot-like with Clear() via Element.
+	el := d.DC("rights")
+	if !el.Exists() {
+		t.Fatal("precondition")
+	}
+
+	el.Remove()
+
+	if el.Exists() {
+		t.Error("after Remove, should not exist")
+	}
+}
+
 func pkgWithPrefix(t *testing.T, prefix string) *Doc {
 	t.Helper()
 

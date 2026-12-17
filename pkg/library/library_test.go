@@ -3,15 +3,790 @@ package library_test
 import (
 	"bytes"
 	"errors"
+	"fmt"
 	"log/slog"
 	"os"
 	"path/filepath"
+	"reflect"
+	"slices"
 	"strings"
 	"testing"
+	"unicode/utf8"
 
 	"github.com/ramblingenzyme/ebookfs/internal/testing/epubtest"
+	"github.com/ramblingenzyme/ebookfs/internal/testing/filltest"
+	"github.com/ramblingenzyme/ebookfs/pkg/epub"
 	"github.com/ramblingenzyme/ebookfs/pkg/library"
 )
+
+func TestLifecycle(t *testing.T) {
+	dir := t.TempDir()
+	l := open(t, dir)
+	root := config(dir).Root
+
+	b := mustIngest(t, l, epubtest.Simple("Dune", "Frank Herbert"))
+	if b.ID() != 1 || b.Path() != "Frank Herbert/Dune (1)/Dune - Frank Herbert.epub" || b.Status() != library.StatusUnread {
+		t.Fatalf("ingested as %d %q %q", b.ID(), b.Path(), b.Status())
+	}
+
+	for _, c := range []struct {
+		data []byte
+		want error
+	}{
+		{epubtest.Bytes(epubtest.Simple("Dune", "Frank Herbert"), nil), library.ErrDuplicate},
+		{[]byte("junk"), library.ErrUnknownFormat},
+		{epubtest.Bytes("<package", nil), library.ErrInvalidBook},
+		{epubtest.Bytes(epubtest.Simple("Nobody"), nil), library.ErrInvalidBook},
+		{epubtest.Bytes(epubtest.OPF("3.0", "<dc:creator>A</dc:creator>"), nil), library.ErrInvalidBook},
+	} {
+		if _, err := ingest(l, c.data); !errors.Is(err, c.want) {
+			t.Errorf("bad ingest: %v, want %v", err, c.want)
+		}
+	}
+
+	if left, _ := os.ReadDir(config(dir).InboxTemp); len(left) != 0 {
+		t.Errorf("failed ingests left %d temp files", len(left))
+	}
+
+	// A title and author change moves the directory and rewrites the file.
+	b, err := l.Edit(b.ID(), library.Edits{
+		Title: new("Dune Messiah"), Authors: &[]library.Author{{Name: "F. Herbert", SortName: "Herbert, F."}},
+		Series: new("Dune"), SeriesIndex: new("2"), Tags: &[]string{"sf", "classic"}, Status: new(library.StatusRead),
+		Rating: new(4.256), Subjects: &[]string{"Fiction"}, Cover: new(epubtest.PNG(2, 3)),
+	})
+	epubtest.Must(t, err)
+
+	if b.Path() != "F. Herbert/Dune Messiah (1)/Dune Messiah - F. Herbert.epub" || b.Rating() != 4.26 || b.SeriesIndex() != "2" {
+		t.Fatalf("after edit %q rating %v", b.Path(), b.Rating())
+	}
+
+	if _, err := os.Stat(filepath.Join(root, "Frank Herbert")); !os.IsNotExist(err) {
+		t.Error("old author directory left behind")
+	}
+
+	e, err := epub.Open(filepath.Join(root, b.Path()))
+	if err != nil || e.Title != "Dune Messiah" || e.Series.Name != "Dune" || e.Authors[0].SortName != "Herbert, F." {
+		t.Fatalf("file not rewritten: %v %+v", err, e)
+	}
+
+	e.Close()
+
+	if meta, _ := os.ReadFile(filepath.Join(root, b.Dir(), "meta.toml")); !strings.Contains(string(meta), `"classic"`) {
+		t.Errorf("meta.toml %s", meta)
+	}
+
+	// An index-only edit keeps the series.
+	if b, _ = l.Edit(b.ID(), library.Edits{SeriesIndex: new("2.1")}); b.SeriesName() != "Dune" || b.SeriesIndex() != "2.1" {
+		t.Errorf("index-only edit: %v %v", b.SeriesName(), b.SeriesIndex())
+	}
+
+	_, changed, err := l.Update(b.ID(), func(*library.Book) *library.Edits { return nil })
+	if changed || err != nil {
+		t.Error("nil Update changed the book", err)
+	}
+
+	var ve *library.ValidationError
+
+	_, err = l.Edit(b.ID(), library.Edits{
+		Title: new(" "), Authors: &[]library.Author{}, Status: new("lost"), Rating: new(6.0),
+		Tags: &[]string{"a", "a"}, Subjects: &[]string{"x", "x"}, SeriesIndex: new("one"),
+		Contributors: &[]library.Contributor{{Name: "c"}, {Name: "c"}},
+	})
+	if !errors.As(err, &ve) || len(*ve) != 8 || strings.Count(err.Error(), "; ") != 7 {
+		t.Fatalf("validation: %v", err)
+	}
+
+	for _, bad := range []library.Edits{
+		{Tags: &[]string{".."}},
+		{Tags: &[]string{"a\x01"}},
+		{Tags: &[]string{""}},
+		{Authors: &[]library.Author{{Name: " "}}},
+		{Authors: &[]library.Author{{Name: "A"}, {Name: "A "}}},
+		{Contributors: &[]library.Contributor{{Name: "c", Role: "edt"}, {Name: "c", Role: "edt"}}},
+		{Language: new("")},
+		{Language: new("not a language")},
+		{Cover: new([]byte{})},
+		{Series: new(""), SeriesIndex: new("2")},
+		{Rating: new(-1.0)},
+	} {
+		if _, err := l.Edit(b.ID(), bad); !errors.As(err, &ve) {
+			t.Errorf("%+v accepted: %v", bad, err)
+		}
+	}
+
+	if _, err := l.Edit(b.ID(), library.Edits{Cover: new([]byte("not an image"))}); err == nil {
+		t.Error("bad cover accepted")
+	}
+
+	r, err := l.Content(b.ID())
+	epubtest.Must(t, err)
+
+	if cover, err := r.Cover(); err != nil || len(cover) == 0 {
+		t.Error("cover", err)
+	}
+
+	head := make([]byte, 2)
+	if _, err := r.ReadAt(head, 0); err != nil || string(head) != "PK" {
+		t.Error("ReadAt", err)
+	}
+
+	r.Close()
+
+	if _, err := r.Cover(); !errors.Is(err, library.ErrClosed) || !errors.Is(r.Close(), library.ErrClosed) {
+		t.Error("Cover or Close after Close", err)
+	}
+
+	if _, err := r.ReadAt(head, 0); !errors.Is(err, library.ErrClosed) {
+		t.Error("ReadAt after Close", err)
+	}
+
+	epubtest.Must(t, l.WriteSidecar(b.ID(), "note", []byte("hi")))
+
+	if got, err := l.ReadSidecar(b.ID(), "note"); string(got) != "hi" || err != nil {
+		t.Error("sidecar", string(got), err)
+	}
+
+	if err := l.WithSidecars(b.ID(), func(r *os.Root) error { return library.WriteSidecarFile(r, "two", nil) }); err != nil {
+		t.Error(err)
+	}
+
+	emma := mustIngest(t, l, epubtest.Simple("Emma", "Jane Austen"))
+	if _, err := l.Edit(emma.ID(), library.Edits{SeriesIndex: new("1")}); !errors.As(err, &ve) {
+		t.Error("index set on a book in no series:", err)
+	}
+
+	// A name over 255 bytes is cut at a rune boundary, since FAT and most
+	// filesystems cap a path component there.
+	long := mustIngest(t, l, epubtest.Simple(strings.Repeat("é", 200), "A"))
+	for part := range strings.SplitSeq(long.Path(), "/") {
+		if len(part) > 255 || !utf8.ValidString(part) {
+			t.Errorf("path component %d bytes, valid UTF-8 %v", len(part), utf8.ValidString(part))
+		}
+	}
+
+	epubtest.Must(t, l.Delete(long.ID()))
+
+	if st, _ := l.Stats(); st.Books != 2 || st.Authors != 2 || st.Series != 1 || st.Tags != 2 || st.TotalSize == 0 {
+		t.Errorf("stats %+v", st)
+	}
+
+	// A deleted book waits in the trash until the next open, and a reindex
+	// before then must not bring it back.
+	if err := l.Delete(b.ID()); err != nil || l.Reindex() != nil {
+		t.Fatal(err)
+	}
+
+	for _, err := range []error{l.Delete(b.ID()), errOf(l.Get(b.ID())), errOf(l.Content(b.ID())), errOf(l.Edit(b.ID(), library.Edits{}))} {
+		if !errors.Is(err, library.ErrBookNotFound) {
+			t.Errorf("after delete: %v", err)
+		}
+	}
+
+	if _, err := os.Stat(filepath.Join(root, "F. Herbert")); !os.IsNotExist(err) {
+		t.Error("deleted book's directory left behind")
+	}
+
+	// Ids are never reused, even across a reopen with a rebuilt index.
+	l.Close()
+	os.Remove(config(dir).IndexPath)
+
+	l = open(t, dir)
+	if b := mustIngest(t, l, epubtest.Simple("New", "N")); b.ID() != 4 {
+		t.Errorf("id %d reused", b.ID())
+	}
+}
+
+// The SQL in Search and the Go in Query.Matches answer the same question, and
+// a frontend relies on them agreeing.
+func TestSearchAgreesWithMatches(t *testing.T) {
+	l := open(t, t.TempDir())
+
+	for _, s := range []struct {
+		opf   string
+		edits library.Edits
+	}{
+		{epubtest.Simple("Alpha", "Ann Author"), library.Edits{Tags: &[]string{"x"}, Status: new("read"), Rating: new(5.0), Series: new("S"), Publisher: new("P"), Subjects: &[]string{"sub"}}},
+		{epubtest.Simple("Beta", "Bob", "Ann Author"), library.Edits{Tags: &[]string{"x", "y"}, Language: new("fr"), Authors: &[]library.Author{{Name: "Bob", SortName: "Bobby"}, {Name: "Ann Author"}}}},
+		{
+			epubtest.OPF("3.0", `<dc:identifier id="uid">e</dc:identifier><dc:title>Émile</dc:title><dc:creator>Cy</dc:creator><dc:date>2001</dc:date>`),
+			library.Edits{Series: new("S"), SeriesIndex: new("2")},
+		},
+	} {
+		b := mustIngest(t, l, s.opf)
+		epubtest.Must(t, errOf(l.Edit(b.ID(), s.edits)))
+	}
+
+	all, _ := l.Search(library.Query{})
+	if len(all) != 3 {
+		t.Fatalf("%d books", len(all))
+	}
+
+	tested := map[string]bool{}
+
+	for _, q := range []library.Query{
+		{Authors: library.AuthorFilter{"Ann Author"}},
+		{Authors: library.AuthorFilter{"Bobby"}},
+		{Tags: library.TagFilter{"x"}, Status: library.StatusFilter{"unread"}},
+		{Series: library.SeriesFilter{"S"}},
+		{Subjects: library.SubjectFilter{"sub"}},
+		{Publisher: library.PublisherFilter{"P"}},
+		{Language: library.LanguageFilter{"fr", "de"}},
+		{IDs: library.IDFilter{1, 3}},
+		{Titles: library.TitleFilter{Terms: []string{"ALP", "et"}}},
+		{Titles: library.TitleFilter{Terms: []string{"Beta", "beta"}, Exact: true}},
+		{Titles: library.TitleFilter{Terms: []string{"Émile"}, Exact: true}},
+	} {
+		qv := reflect.ValueOf(q)
+		for i := range qv.NumField() {
+			if !qv.Field(i).IsZero() {
+				tested[qv.Type().Field(i).Name] = true
+			}
+		}
+
+		got, err := l.Search(q)
+		epubtest.Must(t, err)
+
+		var want []int64
+
+		for _, b := range all {
+			if q.Matches(b) {
+				want = append(want, b.ID())
+			}
+		}
+
+		// A filter that selects every book may be one both sides ignore.
+		if ids := idsOf(got); !reflect.DeepEqual(ids, want) || len(ids) == 0 || len(ids) == len(all) {
+			t.Errorf("%+v: Search %v, Matches %v", q, ids, want)
+		}
+	}
+
+	for _, f := range reflect.VisibleFields(reflect.TypeFor[library.Query]()) {
+		if f.Name != "Order" && f.Name != "Limit" && !tested[f.Name] {
+			t.Errorf("no case filters on Query.%s", f.Name)
+		}
+	}
+
+	for order, want := range map[library.Order][]int64{
+		library.OrderSortTitle:    {1, 2, 3},
+		library.OrderDateAdded:    {3, 2, 1},
+		library.OrderDateModified: {3, 2, 1},
+		library.OrderRating:       {1, 2, 3},
+		library.OrderPubdate:      {3, 1, 2},
+	} {
+		got, _ := l.Search(library.Query{Order: order, Limit: 3})
+		if ids := idsOf(got); !reflect.DeepEqual(ids, want) {
+			t.Errorf("order %v: %v, want %v", order, ids, want)
+		}
+	}
+
+	if got, _ := l.Search(library.Query{Order: library.OrderDateAdded, Limit: 2}); !reflect.DeepEqual(idsOf(got), []int64{3, 2}) {
+		t.Errorf("limit 2: %v", idsOf(got))
+	}
+
+	if got, _ := l.Search(library.Query{Order: library.OrderDateAdded, Limit: 1}); !reflect.DeepEqual(idsOf(got), []int64{3}) {
+		t.Errorf("limit 1: %v", idsOf(got))
+	}
+
+	authors, _ := l.Authors()
+	series, _ := l.Series()
+	tags, _ := l.Tags()
+
+	for _, c := range []struct{ got, want []library.Facet }{
+		{authors, []library.Facet{{Name: "Ann Author", Count: 2}, {Name: "Bob", Count: 1}, {Name: "Cy", Count: 1}}},
+		{series, []library.Facet{{Name: "S", Count: 2}}},
+		{tags, []library.Facet{{Name: "x", Count: 2}, {Name: "y", Count: 1}}},
+	} {
+		if !reflect.DeepEqual(c.got, c.want) {
+			t.Errorf("facets %v, want %v", c.got, c.want)
+		}
+	}
+}
+
+func idsOf(bs []*library.Book) []int64 {
+	var out []int64
+	for _, b := range bs {
+		out = append(out, b.ID())
+	}
+
+	return out
+}
+
+// The library is copied to FAT media as is, so every directory and file name
+// replaces each character FAT forbids.
+func TestNamesAreFATSafe(t *testing.T) {
+	l := open(t, t.TempDir())
+	b := mustIngest(t, l, epubtest.Simple("Plain", "A"))
+
+	edited, err := l.Edit(b.ID(), library.Edits{
+		Title:   new(`a\b:c*d?e"f<g>h|i/j. `),
+		Authors: &[]library.Author{{Name: "x:y"}},
+	})
+	epubtest.Must(t, err)
+
+	if got, want := edited.Path(), filepath.Join("x-y", fmt.Sprintf("a-b-c-d-e-f-g-h-i-j (%d)", b.ID()), "a-b-c-d-e-f-g-h-i-j - x-y.epub"); got != want {
+		t.Errorf("path %q, want %q", got, want)
+	}
+}
+
+// An edit that lengthens a title past 255 bytes cuts the directory and file
+// names to fit, keeping the " (id)" suffix that IDFromPath reads back and the
+// file extension. A name that fits is never cut.
+func TestNamesFitTheCap(t *testing.T) {
+	dir := t.TempDir()
+	l := open(t, dir)
+	b := mustIngest(t, l, epubtest.Simple("Short", "A"))
+	dirSuffix, fileSuffix := fmt.Sprintf(" (%d)", b.ID()), " - A.epub"
+
+	// Each length puts one name exactly at the cap or one byte past it.
+	for _, n := range []int{255 - len(fileSuffix), 256 - len(fileSuffix), 255 - len(dirSuffix), 256 - len(dirSuffix), 400} {
+		title := strings.Repeat("t", n)
+
+		edited, err := l.Edit(b.ID(), library.Edits{Title: &title})
+		epubtest.Must(t, err)
+
+		// The cut drops trailing spaces and dots, so a cut name may be short.
+		for _, name := range []struct{ got, uncut, kept string }{
+			{filepath.Base(edited.Dir()), title + dirSuffix, dirSuffix},
+			{edited.Filename(), title + fileSuffix, ".epub"},
+		} {
+			if len(name.uncut) <= 255 && name.got != name.uncut || len(name.got) > 255 || !strings.HasSuffix(name.got, name.kept) {
+				t.Errorf("title of %d bytes: %q (%d bytes)", n, name.got, len(name.got))
+			}
+		}
+
+		if _, err := os.Stat(filepath.Join(config(dir).Root, edited.Path())); err != nil {
+			t.Error(err)
+		}
+	}
+
+	l.Close()
+	l = open(t, dir)
+	epubtest.Must(t, l.Reindex())
+
+	if got, err := l.Get(b.ID()); err != nil || len(got.Title()) != 400 {
+		t.Errorf("after reindex: %v", err)
+	}
+}
+
+// Every Edits field reaches the returned Book, the index and the files, so a
+// field missing from any step of docs/adding-a-field.md fails here. Each field
+// is read back through the Book method of the same name.
+func TestEveryEditPersists(t *testing.T) {
+	dir := t.TempDir()
+	l := open(t, dir)
+	b := mustIngest(t, l, epubtest.Simple("Before", "A"))
+
+	var e library.Edits
+	filltest.Fill(&e, map[string]any{
+		"Authors.ID":  int64(0),
+		"Language":    new("fr"),
+		"SeriesIndex": new("3"),
+		"Status":      new(library.StatusRead),
+		"Rating":      new(4.5),
+		"Cover":       new(epubtest.PNG(3, 2)),
+	})
+
+	getters := map[string]func(*library.Book) any{
+		"Series": func(b *library.Book) any { return b.SeriesName() },
+		"Cover": func(b *library.Book) any {
+			r, err := l.Content(b.ID())
+			epubtest.Must(t, err)
+
+			defer r.Close()
+
+			cover, _ := r.Cover()
+
+			return cover
+		},
+	}
+
+	check := func(stage string, b *library.Book) {
+		ev := reflect.ValueOf(e)
+		for i := range ev.NumField() {
+			name := ev.Type().Field(i).Name
+
+			get, ok := getters[name]
+			if !ok {
+				m := reflect.ValueOf(b).MethodByName(name)
+				if !m.IsValid() {
+					t.Fatalf("Book has no %s method; add a getter for Edits.%s here", name, name)
+				}
+
+				get = func(*library.Book) any { return m.Call(nil)[0].Interface() }
+			}
+
+			if got, want := get(b), ev.Field(i).Elem().Interface(); !reflect.DeepEqual(got, want) {
+				t.Errorf("%s: %s = %v, want %v", stage, name, got, want)
+			}
+		}
+	}
+
+	edited, err := l.Edit(b.ID(), e)
+	epubtest.Must(t, err)
+	check("edited", edited)
+
+	get := func() *library.Book {
+		b, err := l.Get(b.ID())
+		epubtest.Must(t, err)
+
+		return b
+	}
+
+	l.Close()
+
+	l = open(t, dir)
+
+	check("reopened", get())
+
+	epubtest.Must(t, l.Reindex())
+	check("reindexed", get())
+}
+
+// CoverSize and Size are stored as integers and read back through the same
+// index path as the other book fields, including after a cover edit and a
+// rebuild from the files.
+func TestIntegerFieldsRoundTrip(t *testing.T) {
+	dir := t.TempDir()
+	l := open(t, dir)
+
+	coveredBytes := epubtest.Bytes(epubtest.Simple("With Cover", "A"), nil)
+	covered, err := ingest(l, coveredBytes)
+	epubtest.Must(t, err)
+
+	bareOPF := `<?xml version="1.0" encoding="UTF-8"?>
+<package xmlns="http://www.idpf.org/2007/opf" version="3.0" unique-identifier="uid">
+<metadata xmlns:dc="http://purl.org/dc/elements/1.1/">
+<dc:identifier id="uid">urn:uuid:bare</dc:identifier>
+<dc:title>Bare</dc:title>
+<dc:creator>B</dc:creator>
+<dc:language>en</dc:language>
+</metadata>
+<manifest>
+<item id="ncx" href="toc.ncx" media-type="application/x-dtbncx+xml"/>
+</manifest>
+<spine toc="ncx"/>
+</package>`
+	bareBytes := epubtest.Bytes(bareOPF, map[string]string{
+		"OEBPS/cover.png":   "",
+		"OEBPS/cover.xhtml": "",
+	})
+	bare, err := ingest(l, bareBytes)
+	epubtest.Must(t, err)
+
+	check := func(stage string, coveredSize, coveredFileSize int64) {
+		t.Helper()
+
+		got, err := l.Get(covered.ID())
+		epubtest.Must(t, err)
+
+		if got.CoverSize() != coveredSize || got.Size() != coveredFileSize {
+			t.Errorf("%s: covered book cover size %d, file size %d; want %d, %d",
+				stage, got.CoverSize(), got.Size(), coveredSize, coveredFileSize)
+		}
+
+		gotBare, err := l.Get(bare.ID())
+		epubtest.Must(t, err)
+
+		if gotBare.CoverPath() != "" || gotBare.CoverSize() != 0 || gotBare.Size() != int64(len(bareBytes)) {
+			t.Errorf("%s: bare book cover path %q, cover size %d, file size %d",
+				stage, gotBare.CoverPath(), gotBare.CoverSize(), gotBare.Size())
+		}
+	}
+
+	coverSize := int64(len(epubtest.PNG(4, 4)))
+	fileSize := int64(len(coveredBytes))
+	check("ingested", coverSize, fileSize)
+
+	newCover := epubtest.PNG(3, 2)
+	edited, err := l.Edit(covered.ID(), library.Edits{Cover: new(newCover)})
+	epubtest.Must(t, err)
+
+	coverSize = int64(len(newCover))
+	fileSize = edited.Size()
+	check("after edit", coverSize, fileSize)
+
+	l.Close()
+	l = open(t, dir)
+
+	check("reopened", coverSize, fileSize)
+
+	epubtest.Must(t, l.Reindex())
+	check("reindexed", coverSize, fileSize)
+}
+
+// The filesystem is the source of truth (adrs/0002-filesystem-as-source-of-truth.md),
+// and the index catches up when it drifts (adrs/0022-reindex-only-on-drift.md).
+func TestReopenFollowsDisk(t *testing.T) {
+	dir := t.TempDir()
+	root := config(dir).Root
+
+	l := open(t, dir)
+	a := mustIngest(t, l, epubtest.Simple("Kept", "A"))
+	b := mustIngest(t, l, epubtest.Simple("Changed", "B"))
+
+	// A second process is locked out.
+	if _, err := library.Open(config(dir)); !errors.Is(err, library.ErrLibraryLocked) {
+		t.Fatalf("second Open: %v", err)
+	}
+
+	l.Close()
+
+	// Retitle one book behind the library's back, and leave an unreadable book,
+	// a directory whose book file is gone, a directory the server cannot read,
+	// and a stale save temp file beside the others.
+	e, _ := epub.Open(filepath.Join(root, b.Path()))
+	e.Title = "Retitled"
+
+	epubtest.Must(t, e.Save())
+
+	e.Close()
+
+	for _, d := range []string{"X/Broken (9)", "Y/Orphan (11)", "Z/Locked (12)"} {
+		epubtest.Must(t, os.MkdirAll(filepath.Join(root, d), 0o755))
+	}
+
+	epubtest.Write(t, filepath.Join(root, "X", "Broken (9)", "Broken - X.epub"), []byte("junk"))
+	epubtest.Write(t, filepath.Join(root, "X", "Broken (9)", "meta.toml"), []byte("id = ["))
+	epubtest.Write(t, filepath.Join(root, a.Dir(), ".epub-save-1.tmp"), nil)
+	epubtest.Write(t, filepath.Join(root, "Y", "Orphan (11)", "meta.toml"), []byte("id = 11\n"))
+
+	epubtest.Must(t, os.Chmod(filepath.Join(root, "Z", "Locked (12)"), 0))
+
+	l = open(t, dir)
+
+	got, err := l.Get(b.ID())
+	if err != nil || got.Title() != "Retitled" || got.Path() != "B/Retitled (2)/Retitled - B.epub" {
+		t.Fatalf("drift not picked up: %v %v", err, got)
+	}
+
+	if _, err := os.Stat(filepath.Join(root, a.Dir(), ".epub-save-1.tmp")); !os.IsNotExist(err) {
+		t.Error("stale temp file survived Open")
+	}
+
+	// The unreadable book's id is reserved from its directory name, so the next
+	// ingest skips it.
+	if n := mustIngest(t, l, epubtest.Simple("Next", "N")); n.ID() != 10 {
+		t.Errorf("next id %d", n.ID())
+	}
+
+	// The index cannot see the skipped book, so ingest checks the tree too.
+	if _, err := ingest(l, epubtest.Bytes(epubtest.Simple("Broken", "X"), nil)); !errors.Is(err, library.ErrDuplicateOnDisk) {
+		t.Errorf("ingest over a skipped book: %v", err)
+	}
+
+	epubtest.Must(t, l.Reindex())
+
+	if all, _ := l.Search(library.Query{}); len(all) != 3 {
+		t.Errorf("%d books after Reindex", len(all))
+	}
+
+	l.Close()
+
+	// With nothing changed on disk, a reopen trusts the index.
+	var logs bytes.Buffer
+
+	defer slog.SetDefault(slog.Default())
+
+	slog.SetDefault(slog.New(slog.NewTextHandler(&logs, nil)))
+
+	open(t, dir).Close()
+
+	if !strings.Contains(logs.String(), "index is clean") {
+		t.Errorf("clean reopen reindexed:\n%s", logs.String())
+	}
+
+	// A copied book directory duplicates an id, which fails the open
+	// (adrs/0013-duplicate-ids-hard-error.md).
+	copyDir(t, filepath.Join(root, a.Dir()), filepath.Join(root, "Copy", "Kept (1)"))
+
+	if _, err := library.Open(config(dir), library.WithForceReindex()); err == nil {
+		t.Fatal("duplicate id opened")
+	}
+}
+
+func copyDir(t *testing.T, from, to string) {
+	t.Helper()
+
+	epubtest.Must(t, os.CopyFS(to, os.DirFS(from)))
+}
+
+type panicky struct{ library.HookBase }
+
+func (panicky) Setup(string, string) error { panic("setup") }
+
+type recorder struct {
+	library.HookBase
+	events []string
+	setup  error
+}
+
+func (r *recorder) Setup(string, string) error { return r.setup }
+
+// PreParse hands back a copy, as a converting hook would.
+func (r *recorder) PreParse(src, tempDir string) (string, error) {
+	dst := filepath.Join(tempDir, "converted.epub")
+
+	data, err := os.ReadFile(src)
+	if err == nil {
+		err = os.WriteFile(dst, data, 0o644)
+	}
+
+	return dst, err
+}
+
+func (r *recorder) PreCommit(bib *library.Bib) error {
+	switch bib.Title {
+	case "Amend":
+		bib.Subjects = append(bib.Subjects, "hooked")
+		bib.Authors = append(bib.Authors, library.Author{Name: "Hook"})
+		bib.Series = &library.Series{Name: "Hooked", Index: "3"}
+		bib.Contributors = []library.Contributor{{Name: "Ed", Role: "edt"}}
+	case "Forbidden":
+		bib.Pubdate = "1999"
+	}
+
+	return nil
+}
+
+func (r *recorder) OnIngested(b *library.Book, _ *os.Root, open func() (library.Reader, error)) {
+	rd, err := open()
+	if err == nil {
+		rd.Close()
+	}
+
+	r.events = append(r.events, "ingested "+b.Title())
+}
+
+func (r *recorder) OnEdited(b *library.Book, _ *os.Root, _ func() (library.Reader, error)) {
+	r.events = append(r.events, "edited "+b.Title())
+}
+
+func (r *recorder) OnDeleting(b *library.Book, _ *os.Root, _ func() (library.Reader, error)) {
+	r.events = append(r.events, "deleting "+b.Title())
+}
+
+func (r *recorder) OnDeleted(int64) { panic("a panicking hook must not stop the others") }
+
+func TestHooks(t *testing.T) {
+	dir := t.TempDir()
+	l := open(t, dir)
+
+	if l.AddHook(&recorder{setup: errors.New("no")}) == nil || l.AddHook(panicky{}) == nil {
+		t.Fatal("failed Setup registered")
+	}
+
+	r := &recorder{}
+	epubtest.Must(t, l.AddHook(r))
+
+	b := mustIngest(t, l, epubtest.Simple("Amend", "A"))
+	if !slices.Contains(b.Subjects(), "hooked") || len(b.Authors()) != 2 || b.SeriesName() != "Hooked" || len(b.Contributors()) != 1 {
+		t.Errorf("PreCommit amendment lost: %v %v %v %v", b.Subjects(), b.Authors(), b.Series(), b.Contributors())
+	}
+
+	if e, _ := epub.Open(filepath.Join(config(dir).Root, b.Path())); !slices.Contains(e.Subjects, "hooked") {
+		t.Error("PreCommit amendment not written to the file")
+	}
+
+	if _, err := ingest(l, epubtest.Bytes(epubtest.Simple("Forbidden", "A"), nil)); err == nil {
+		t.Error("PreCommit changed a read-only field")
+	}
+
+	epubtest.Must(t, errOf(l.Edit(b.ID(), library.Edits{Title: new("Renamed")})))
+
+	epubtest.Must(t, l.Delete(b.ID()))
+
+	if want := []string{"ingested Amend", "edited Renamed", "deleting Renamed"}; !reflect.DeepEqual(r.events, want) {
+		t.Errorf("events %v", r.events)
+	}
+}
+
+// Ingest moves a book from InboxTemp to Root by rename, so Open refuses two
+// filesystems.
+func TestOpenRefusesInboxOnAnotherFilesystem(t *testing.T) {
+	shm, err := os.MkdirTemp("/dev/shm", "ebookfs") //nolint:usetesting // t.TempDir cannot pick a filesystem
+	if err != nil {
+		t.Skip("no /dev/shm:", err)
+	}
+	defer os.RemoveAll(shm)
+
+	cfg := config(t.TempDir())
+	cfg.InboxTemp = shm
+
+	if l, err := library.Open(cfg); err == nil {
+		l.Close()
+		t.Fatal("opened with the inbox on another filesystem")
+	}
+}
+
+// A failed edit loses nothing. A failed rewrite leaves the book as it was. A
+// failed directory move comes after the rewrite, so the file holds the edit,
+// and the pending row it leaves makes the next open reindex from the file
+// (adrs/0002-filesystem-as-source-of-truth.md). Only the epub holds
+// bibliographic fields (adrs/0012-epub-internal-metadata-is-source-of-truth.md).
+func TestFailedEditLosesNothing(t *testing.T) {
+	dir := t.TempDir()
+	root := config(dir).Root
+	l := open(t, dir)
+	b := mustIngest(t, l, epubtest.Simple("Kept", "A"))
+
+	if meta, _ := os.ReadFile(filepath.Join(root, b.Dir(), "meta.toml")); strings.Contains(string(meta), "Kept") {
+		t.Errorf("meta.toml holds a bibliographic field:\n%s", meta)
+	}
+
+	if !epubtest.EnforcesPermissions(t) {
+		t.SkipNow()
+	}
+
+	for _, c := range []struct{ readOnly, want string }{{filepath.Join(root, b.Dir()), "Kept"}, {root, "Lost"}} {
+		epubtest.Must(t, os.Chmod(c.readOnly, 0o555))
+
+		_, err := l.Edit(b.ID(), library.Edits{Title: new("Lost"), Authors: &[]library.Author{{Name: "B"}}})
+
+		epubtest.Must(t, os.Chmod(c.readOnly, 0o755))
+
+		files, _ := filepath.Glob(filepath.Join(root, "*", "*", "*.epub"))
+		e, openErr := epub.Open(files[0])
+
+		if err == nil || openErr != nil || len(files) != 1 || e.Title != c.want {
+			t.Fatalf("%s read-only: edit %v, files %v, open %v", c.readOnly, err, files, openErr)
+		}
+
+		e.Close()
+	}
+
+	l.Close()
+	l = open(t, dir)
+
+	got, _ := l.Get(b.ID())
+	if e, err := epub.Open(filepath.Join(root, got.Path())); err != nil || got.Title() != "Lost" || e.Title != "Lost" {
+		t.Fatalf("after reopen: index %q, file %v %v", got.Title(), e, err)
+	}
+}
+
+// Open creates every path it is given, and fails if it cannot.
+func TestOpenFailsWithoutItsPaths(t *testing.T) {
+	if !epubtest.EnforcesPermissions(t) {
+		t.SkipNow()
+	}
+
+	ro := t.TempDir()
+	epubtest.Must(t, os.Chmod(ro, 0o555))
+
+	for _, set := range []func(*library.Config){
+		func(c *library.Config) { c.Root = filepath.Join(ro, "lib") },
+		func(c *library.Config) { c.InboxTemp = filepath.Join(ro, "tmp") },
+		func(c *library.Config) { c.IndexPath = filepath.Join(ro, "x", "index.db") },
+		func(c *library.Config) { c.StateDir = filepath.Join(ro, "state") },
+	} {
+		cfg := config(t.TempDir())
+		set(&cfg)
+
+		if l, err := library.Open(cfg); err == nil {
+			l.Close()
+			t.Errorf("opened with %+v", cfg)
+		}
+	}
+}
 
 type failingHook struct {
 	library.HookBase

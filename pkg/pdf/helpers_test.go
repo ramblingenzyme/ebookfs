@@ -45,9 +45,9 @@ func streamObj(dict string, data []byte) string {
 	return fmt.Sprintf("<<%s>>\nstream\n%s\nendstream", dict, data)
 }
 
-// pngRows encodes rows with each PNG filter type in turn (§7.4.4.4), one byte
-// per pixel.
-func pngRows(rows [][]byte) []byte {
+// pngRows encodes rows with the PNG filter types in kinds, in turn (§7.4.4.4),
+// one byte per pixel.
+func pngRows(rows [][]byte, kinds []byte) []byte {
 	paeth := func(a, b, c byte) byte {
 		p := int(a) + int(b) - int(c)
 		pa, pb, pc := abs(p-int(a)), abs(p-int(b)), abs(p-int(c))
@@ -66,7 +66,7 @@ func pngRows(rows [][]byte) []byte {
 
 	prev := make([]byte, len(rows[0]))
 	for r, row := range rows {
-		kind := byte(r % 5)
+		kind := kinds[r%len(kinds)]
 		out = append(out, kind)
 
 		for i, x := range row {
@@ -131,7 +131,7 @@ func (d doc) bytes() []byte {
 			rows = append(rows, binary.BigEndian.AppendUint16(binary.BigEndian.AppendUint32([]byte{byte(e.kind)}, uint32(e.a)), uint16(e.c)))
 		}
 
-		fmt.Fprintf(&b, "%d 0 obj\n%s\nendobj\n", n, streamObj("/Type/XRef/W[1 4 2]/Filter/FlateDecode/DecodeParms<</Predictor 12/Columns 7>>"+trailer, deflate(pngRows(rows))))
+		fmt.Fprintf(&b, "%d 0 obj\n%s\nendobj\n", n, streamObj("/Type/XRef/W[1 4 2]/Filter/FlateDecode/DecodeParms<</Predictor 12/Columns 7>>"+trailer, deflate(pngRows(rows, []byte{0, 1, 2, 3, 4}))))
 	}
 
 	if !d.stream {
@@ -193,3 +193,23 @@ func open(t *testing.T, p string) *pdf.Book {
 
 	return b
 }
+
+const fullXMP = `<dc:title><rdf:Alt><rdf:li xml:lang="x-default">Old</rdf:li><rdf:li xml:lang="fr">Vieux</rdf:li></rdf:Alt></dc:title>
+<dc:creator><rdf:Seq><rdf:li>Jane Doe</rdf:li><rdf:li>Rick Roe</rdf:li></rdf:Seq></dc:creator>
+<dc:description><rdf:Alt><rdf:li xml:lang="x-default">desc</rdf:li></rdf:Alt></dc:description>
+<dc:subject><rdf:Bag><rdf:li>s1</rdf:li><rdf:li>s2</rdf:li></rdf:Bag></dc:subject>
+<pdf:Keywords>k</pdf:Keywords>
+<dc:language><rdf:Bag><rdf:li>en</rdf:li></rdf:Bag></dc:language>
+<dc:publisher><rdf:Bag><rdf:li>Pub</rdf:li></rdf:Bag></dc:publisher>
+<dc:rights><rdf:Alt><rdf:li xml:lang="x-default">CC0</rdf:li></rdf:Alt></dc:rights>
+<dc:contributor><rdf:Bag><rdf:li>Ed</rdf:li></rdf:Bag></dc:contributor>
+<calibre:title_sort>Old, The</calibre:title_sort>
+<calibre:author_sort>Doe, Jane &amp; Roe, Rick</calibre:author_sort>
+<calibre:series rdf:parseType="Resource"><rdf:value>Saga</rdf:value><calibreSI:series_index>2</calibreSI:series_index></calibre:series>
+<xmp:Identifier><rdf:Bag><rdf:li rdf:parseType="Resource"><xmpidq:Scheme>ISBN</xmpidq:Scheme><rdf:value>978</rdf:value></rdf:li></rdf:Bag></xmp:Identifier>
+<dc:identifier>urn:uuid:abc</dc:identifier>
+<prism:doi>10.1/x</prism:doi>
+<dc:date><rdf:Seq><rdf:li>2002</rdf:li></rdf:Seq></dc:date>
+<xmp:CreateDate>2001-01-01T00:00:00Z</xmp:CreateDate>
+<xmp:MetadataDate>2020-01-01T00:00:00Z</xmp:MetadataDate>
+<u:thing>survives</u:thing>`

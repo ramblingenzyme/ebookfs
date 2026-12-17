@@ -117,6 +117,8 @@ main_test.go, and each package through its exported API.
     and covers the contract other packages rely on.
   - A white-box file (`package foo`) is named for the source file it tests,
     and exists only for logic the package boundary cannot reach cheaply.
+    White-box tests of `foo.go` go in `foo_internal_test.go`, since
+    `foo_test.go` is the black-box file.
   - A concern that cuts across source files gets its own black-box file named
     for it: `spec_test.go`, `malformed_test.go`, `faults_test.go`,
     `concurrency_test.go`. Never name a file for how its tests were found.
