@@ -5,7 +5,6 @@ import (
 	"fmt"
 
 	"github.com/ramblingenzyme/ebookfs/pkg/library/internal/book"
-	"github.com/ramblingenzyme/ebookfs/pkg/library/internal/drift"
 	"github.com/ramblingenzyme/ebookfs/pkg/library/internal/index/dbsqlc"
 )
 
@@ -29,13 +28,13 @@ func (idx *Index) NeedsReindex() (bool, error) {
 
 // BookPath keeps the two together rather than letting Rebuild take a book
 // slice plus a lookup table, so indexing a book without its drift bookkeeping
-// is not representable. drift.PathInfo says what a zero value costs.
+// is not representable. book.PathInfo says what a zero value costs.
 type BookPath struct {
 	Book *book.Book
-	Info drift.PathInfo
+	Info book.PathInfo
 }
 
-func (idx *Index) rebuildTx(books []BookPath, skipped map[string]drift.PathInfo, maxID int64) error {
+func (idx *Index) rebuildTx(books []BookPath, skipped map[string]book.PathInfo, maxID int64) error {
 	opID := newOpID()
 	if err := idx.wq.InsertPendingOp(idx.ctx, opID); err != nil {
 		return err
@@ -79,7 +78,7 @@ func (idx *Index) clearTables(tx *sql.Tx) error {
 	return nil
 }
 
-func (idx *Index) insertSkipped(q *dbsqlc.Queries, skipped map[string]drift.PathInfo) error {
+func (idx *Index) insertSkipped(q *dbsqlc.Queries, skipped map[string]book.PathInfo) error {
 	for path, info := range skipped {
 		if err := q.InsertSkippedBook(idx.ctx, dbsqlc.InsertSkippedBookParams{
 			FilePath:  path,
@@ -98,7 +97,7 @@ func (idx *Index) insertSkipped(q *dbsqlc.Queries, skipped map[string]drift.Path
 // Rebuild records each directory it could not index in skipped, rather than
 // forgetting it, so AllPathInfo can report every path the rebuild accounted
 // for. maxID advances the id sequence past every reindexed id.
-func (idx *Index) Rebuild(books []BookPath, skipped map[string]drift.PathInfo, maxID int64) error {
+func (idx *Index) Rebuild(books []BookPath, skipped map[string]book.PathInfo, maxID int64) error {
 	// A rebuild discards the index whatever state it is in, so it also
 	// repairs a damaged one. The index is derived from the filesystem
 	// (adrs/0002-filesystem-as-source-of-truth.md), so nothing is lost.

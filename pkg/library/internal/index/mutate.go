@@ -8,7 +8,6 @@ import (
 	"time"
 
 	"github.com/ramblingenzyme/ebookfs/pkg/library/internal/book"
-	"github.com/ramblingenzyme/ebookfs/pkg/library/internal/drift"
 	"github.com/ramblingenzyme/ebookfs/pkg/library/internal/index/dbsqlc"
 )
 
@@ -39,12 +38,12 @@ func toNullString(s string) sql.NullString {
 // orphan sweep, since Rebuild empties every table first, so nothing can be
 // orphaned and sweeping per book would run a growing anti-join scan N times
 // for no effect.
-func (idx *Index) insertBook(q *dbsqlc.Queries, b *book.Book, mt drift.PathInfo) error {
+func (idx *Index) insertBook(q *dbsqlc.Queries, b *book.Book, mt book.PathInfo) error {
 	return idx.writeBook(q, b, func() error { return q.InsertBook(idx.ctx, bookParams(b, mt)) })
 }
 
 // putBook inserts or replaces b; insertBook says why Rebuild uses that one.
-func (idx *Index) putBook(q *dbsqlc.Queries, b *book.Book, mt drift.PathInfo) error {
+func (idx *Index) putBook(q *dbsqlc.Queries, b *book.Book, mt book.PathInfo) error {
 	// The two generated param types are field-identical, so the row is built once
 	// and converted. A regenerate that makes them diverge fails to compile here
 	// rather than letting the two writers drift apart.
@@ -74,7 +73,7 @@ func (idx *Index) writeBook(q *dbsqlc.Queries, b *book.Book, writeRow func() err
 
 // bookParams is the index row for b. It names the series rather than giving
 // its id, which the insert looks up.
-func bookParams(b *book.Book, mt drift.PathInfo) dbsqlc.InsertBookParams {
+func bookParams(b *book.Book, mt book.PathInfo) dbsqlc.InsertBookParams {
 	var seriesName, seriesIndex sql.NullString
 	if b.Series != nil {
 		seriesName = sql.NullString{String: b.Series.Name, Valid: true}

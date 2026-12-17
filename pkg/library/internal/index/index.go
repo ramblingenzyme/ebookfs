@@ -32,6 +32,10 @@ type Index struct {
 
 const schemaVersion = 17
 
+// Driver names the database/sql driver the index opens. Tests swap in one
+// that fails chosen statements.
+var Driver = "sqlite"
+
 // dsn spells each pragma as key(value), which modernc.org/sqlite turns into
 // "PRAGMA key=value" on every new connection the pool creates.
 func dsn(path string, pragmas ...string) string {
@@ -128,7 +132,7 @@ func Open(path string, allowSMB bool) (*Index, error) {
 	// through it too.
 	readDB := db
 	if !fsType.IsSMB() {
-		readDB, err = sql.Open("sqlite", dsn(path, readerPragmas(fsType)...))
+		readDB, err = sql.Open(Driver, dsn(path, readerPragmas(fsType)...))
 		if err != nil {
 			db.Close()
 			return nil, err
@@ -150,7 +154,7 @@ func Open(path string, allowSMB bool) (*Index, error) {
 // openWriter opens the single writer connection, applying the schema to a
 // fresh database. It closes the connection on any failure.
 func openWriter(path string, fsType fsutil.FSType) (*sql.DB, error) {
-	db, err := sql.Open("sqlite", dsn(path, writerPragmas(fsType)...))
+	db, err := sql.Open(Driver, dsn(path, writerPragmas(fsType)...))
 	if err != nil {
 		return nil, err
 	}

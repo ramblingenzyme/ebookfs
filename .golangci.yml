@@ -40,7 +40,8 @@ linters:
             - github.com/ramblingenzyme/ebookfs/pkg
             - github.com/ramblingenzyme/ebookfs/internal/atomicfs
             - github.com/ramblingenzyme/ebookfs/internal/identifier
-            - github.com/ramblingenzyme/ebookfs/internal/util
+            - github.com/ramblingenzyme/ebookfs/internal/naming
+            - github.com/ramblingenzyme/ebookfs/internal/sliceutil
             - github.com/ramblingenzyme/ebookfs/internal/xml
             - github.com/ramblingenzyme/ebookfs/internal/testing
             - github.com/BurntSushi/toml
@@ -70,7 +71,6 @@ linters:
         - (*github.com/ramblingenzyme/go9p/fs.StaticDir).DeleteChild
         # Cleanup calls the std-error-handling preset below misses.
         - (*os.Root).Remove
-        - (*github.com/ramblingenzyme/ebookfs/internal/testing/ninep.Fid).Clunk
     staticcheck:
       # staticcheck's defaults, plus QF1008. Selectors such as
       # d.StaticDir.AddChild name the embedded type on purpose.

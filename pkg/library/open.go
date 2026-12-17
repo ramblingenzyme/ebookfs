@@ -12,7 +12,6 @@ import (
 	"github.com/ramblingenzyme/ebookfs/pkg/library/internal/formats"
 	"github.com/ramblingenzyme/ebookfs/pkg/library/internal/fsutil"
 	"github.com/ramblingenzyme/ebookfs/pkg/library/internal/index"
-	"github.com/ramblingenzyme/ebookfs/pkg/library/internal/reconcile"
 	"github.com/ramblingenzyme/ebookfs/pkg/library/internal/store"
 )
 
@@ -105,7 +104,7 @@ func openLocked(cfg Config, o options, lockFile *os.File) (*Library, error) {
 		slog.Warn("emptying trash failed", "error", err)
 	}
 
-	if err := reconcile.Run(lib.store, idx, lib.formats, o.forceReindex); err != nil {
+	if err := reconcile(lib.store, idx, lib.formats, o.forceReindex); err != nil {
 		// lib is never returned, so nothing else would close the index. A
 		// duplicate book id makes this a routine path (adrs/0013-duplicate-ids-hard-error.md).
 		idx.Close()

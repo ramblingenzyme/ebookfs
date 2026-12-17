@@ -4,16 +4,16 @@
 
 - `main.go` — entry point
 - `cmd/` — standalone tools: `opf`
-- `internal/` — app code: `atomicfs`, `config`, `frontend`, `fs`, `identifier`, `kosync`, `opds`, `testing` (shared test helpers), `util`, `xml`
+- `internal/` — app code: `atomicfs`, `config`, `frontend`, `fs`, `identifier`, `kosync`, `naming`, `opds`, `sliceutil`, `testing` (shared test helpers), `xml`
 - `pkg/epub/` — public EPUB parsing library (`README.md`); `internal/` holds `content`, `ncx`, `ocf`, `opf`, `xml`
 - `pkg/pdf/` — public PDF metadata library (`README.md`); `internal/` holds `cos` (objects, filters, text strings), `xref` (file structure, incremental updates), `xmp`
-- `pkg/library/` — library management (config, concurrency); `internal/` holds `book` (+ `edits`), `drift`, `epub`, `formats`, `fsutil`, `index`, `reconcile`, `store`
+- `pkg/library/` — library management (config, concurrency); `internal/` holds `book` (+ `edits`), `epub`, `formats`, `fsutil`, `index`, `store`
 - `docs/` — `adding-a-field.md`, `deployment.md`, `kosync.md`, `namespace.md`, `security.md`
 - `adrs/` — architecture decision records
 - `config.toml` — runtime config; `configs/config.example.toml` is the template
 - `tasks.rec` — task database managed by `ptah`; never edit directly
 - `changes/` — unreleased changelog entries managed by `thoth`
-- `scripts/`, `testdata/`, `build/` (Dockerfile) — support material
+- `scripts/`, `build/` (Dockerfile) — support material
 
 ## Comments
 

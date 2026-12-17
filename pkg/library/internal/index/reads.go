@@ -5,7 +5,6 @@ import (
 	"fmt"
 
 	"github.com/ramblingenzyme/ebookfs/pkg/library/internal/book"
-	"github.com/ramblingenzyme/ebookfs/pkg/library/internal/drift"
 	"github.com/ramblingenzyme/ebookfs/pkg/library/internal/index/dbsqlc"
 )
 
@@ -29,13 +28,13 @@ func (idx *Index) queryBooks(q *bookQuery) ([]*book.Book, error) {
 // AllPathInfo covers the directories the rebuild could not index as well as
 // the books it did. Drift detection compares a store listing against it, so a
 // path missing here is unexplained rather than merely unindexable.
-func (idx *Index) AllPathInfo() (map[string]drift.PathInfo, error) {
+func (idx *Index) AllPathInfo() (map[string]book.PathInfo, error) {
 	rows, err := idx.queries.GetAllPathInfo(idx.ctx)
 	if err != nil {
 		return nil, err
 	}
 
-	info := make(map[string]drift.PathInfo)
+	info := make(map[string]book.PathInfo)
 	for _, row := range rows {
 		// Rebuild puts each walked directory in exactly one of books and
 		// skipped_books, and nothing in the schema enforces that across tables.
@@ -45,7 +44,7 @@ func (idx *Index) AllPathInfo() (map[string]drift.PathInfo, error) {
 			return nil, fmt.Errorf("index inconsistency: %q recorded as both indexed and skipped", row.FilePath)
 		}
 
-		info[row.FilePath] = drift.PathInfo{
+		info[row.FilePath] = book.PathInfo{
 			Size:      row.FileSize,
 			Mtime:     fromUnixNano(row.FileMtime),
 			MetaSize:  row.MetaSize,

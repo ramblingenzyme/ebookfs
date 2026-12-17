@@ -1,9 +1,10 @@
-// Package drift holds the on-disk state of a book's files for startup drift
-// detection. The store observes it; the index persists it.
-package drift
+package book
 
 import "time"
 
+// PathInfo is the on-disk state of a book's files, for startup drift
+// detection. The store observes it and the index persists it.
+//
 // Size is there because two writes in one clock tick share an mtime, as they
 // do on tmpfs.
 //

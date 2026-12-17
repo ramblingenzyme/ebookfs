@@ -263,14 +263,6 @@ func (r *docRegistry) StoreProgress(lib Library, docID string, progress Progress
 	return bookID, timestamp, true, nil
 }
 
-// snapshot returns a copy of the index, for tests.
-func (r *docRegistry) snapshot() map[string]int64 {
-	r.mu.RLock()
-	defer r.mu.RUnlock()
-
-	return maps.Clone(r.data)
-}
-
 func computeDocumentID(book *library.Book, openFile func() (library.Reader, error)) (string, error) {
 	r, err := openFile()
 	if err != nil {

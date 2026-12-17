@@ -6,13 +6,11 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"sync"
 	"syscall"
 )
 
 const lockFileName = ".lock"
-
-// flock is a variable so tests can simulate a filesystem without lock support.
-var flock = syscall.Flock
 
 // acquireLock opens <root>/.lock and takes an exclusive flock.
 // Returns the file handle, which must be kept open to hold the lock.
@@ -26,7 +24,7 @@ func acquireLock(root string) (*os.File, error) {
 		return nil, fmt.Errorf("open lock file: %w", err)
 	}
 
-	if err := flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
+	if err := syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
 		if warnLockUnsupported(path, err) {
 			return f, nil
 		}
@@ -61,10 +59,10 @@ func selfTestFlock(path string) error {
 	}
 	defer fd2.Close()
 
-	err = flock(int(fd2.Fd()), syscall.LOCK_EX|syscall.LOCK_NB)
+	err = syscall.Flock(int(fd2.Fd()), syscall.LOCK_EX|syscall.LOCK_NB)
 	switch {
 	case err == nil:
-		_ = flock(int(fd2.Fd()), syscall.LOCK_UN)
+		_ = syscall.Flock(int(fd2.Fd()), syscall.LOCK_UN)
 
 		slog.Error("flock is not enforced on this filesystem; a second instance could corrupt the library",
 			"path", path)
@@ -113,4 +111,32 @@ func writeLockHolder(f *os.File) {
 	}
 
 	_, _ = f.WriteAt([]byte(content), 0)
+}
+
+// keyedMutex hands out one mutex per int64 key, created lazily on first use.
+// Entries are never freed. The keys are book ids, so the map is bounded by the
+// library's size.
+//
+// ponytail: free a mutex once no caller holds it, if keyedMutex gets keys that
+// are not bounded, or a library grows large enough to feel it.
+type keyedMutex struct {
+	mu    sync.Mutex
+	locks map[int64]*sync.Mutex
+}
+
+func (k *keyedMutex) For(key int64) *sync.Mutex {
+	k.mu.Lock()
+	defer k.mu.Unlock()
+
+	if k.locks == nil {
+		k.locks = make(map[int64]*sync.Mutex)
+	}
+
+	m, ok := k.locks[key]
+	if !ok {
+		m = &sync.Mutex{}
+		k.locks[key] = m
+	}
+
+	return m
 }

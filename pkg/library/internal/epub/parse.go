@@ -15,7 +15,7 @@ package epub
 import (
 	"errors"
 
-	"github.com/ramblingenzyme/ebookfs/internal/util/sliceutil"
+	"github.com/ramblingenzyme/ebookfs/internal/sliceutil"
 	epubfile "github.com/ramblingenzyme/ebookfs/pkg/epub"
 	"github.com/ramblingenzyme/ebookfs/pkg/library/internal/book"
 )

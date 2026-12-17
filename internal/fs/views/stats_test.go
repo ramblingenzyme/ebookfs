@@ -5,11 +5,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/ramblingenzyme/go9p/proto"
-
-	"github.com/ramblingenzyme/ebookfs/internal/testing/fstest"
-	"github.com/ramblingenzyme/ebookfs/internal/testing/libtest"
-	"github.com/ramblingenzyme/ebookfs/internal/testing/util"
 	"github.com/ramblingenzyme/ebookfs/pkg/library"
 )
 
@@ -42,51 +37,4 @@ func TestFormatStats(t *testing.T) {
 			t.Errorf("formatStats() with zero times = %q, want it to contain %q", zero, want)
 		}
 	}
-}
-
-func TestStatsFile(t *testing.T) {
-	t.Run("reads live stats", func(t *testing.T) {
-		lib := libtest.Open(t)
-		libtest.Ingest(t, lib, "First", "Author")
-		f := NewStatsFile(util.NewTestFS(t), lib)
-
-		if got := fstest.Fid(t, f, 1).Get(proto.Mode(0), 1024); !strings.Contains(got, "books: 1\n") {
-			t.Errorf("Read() = %q, want it to contain %q", got, "books: 1")
-		}
-
-		// A second Open re-derives content, observing the updated stats.
-		libtest.Ingest(t, lib, "Second", "Author")
-
-		if got := fstest.Fid(t, f, 2).Get(proto.Mode(0), 1024); !strings.Contains(got, "books: 2\n") {
-			t.Errorf("second Read() = %q, want it to contain %q", got, "books: 2")
-		}
-	})
-
-	t.Run("stat reports length", func(t *testing.T) {
-		lib := libtest.Open(t)
-		libtest.Ingest(t, lib, "Test", "Author")
-		f := NewStatsFile(util.NewTestFS(t), lib)
-
-		s, err := lib.Stats()
-		if err != nil {
-			t.Fatal(err)
-		}
-
-		fstest.StatLength(t, f, uint64(len(formatStats(s))))
-	})
-
-	// A closed library fails Stats.
-	t.Run("open propagates error", func(t *testing.T) {
-		lib, err := library.Open(library.Config(util.TestConfig(t)))
-		if err != nil {
-			t.Fatal(err)
-		}
-
-		lib.Close()
-		f := NewStatsFile(util.NewTestFS(t), lib)
-
-		if err := f.Open(1, proto.Mode(0)); err == nil {
-			t.Error("Open over a closed library succeeded, want the Stats error")
-		}
-	})
 }

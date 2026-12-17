@@ -16,7 +16,6 @@ import (
 
 	"github.com/ramblingenzyme/ebookfs/internal/atomicfs"
 	"github.com/ramblingenzyme/ebookfs/pkg/library/internal/book"
-	"github.com/ramblingenzyme/ebookfs/pkg/library/internal/drift"
 )
 
 type Store struct {
@@ -69,20 +68,20 @@ func (s *Store) PathTaken(authors []book.Author, title string, format book.Forma
 }
 
 // Stat returns a failure rather than defaulting it away. A caller recording a
-// directory it could not observe stores the zero drift.PathInfo, which says
+// directory it could not observe stores the zero book.PathInfo, which says
 // what that costs.
-func (s *Store) Stat(loc book.File) (drift.PathInfo, error) {
+func (s *Store) Stat(loc book.File) (book.PathInfo, error) {
 	bookFI, err := os.Stat(s.AbsPath(loc.Path))
 	if err != nil {
-		return drift.PathInfo{}, err
+		return book.PathInfo{}, err
 	}
 
 	metaFI, err := os.Stat(s.metaPath(loc))
 	if err != nil {
-		return drift.PathInfo{}, err
+		return book.PathInfo{}, err
 	}
 
-	return drift.PathInfo{
+	return book.PathInfo{
 		Size:      bookFI.Size(),
 		Mtime:     bookFI.ModTime(),
 		MetaSize:  metaFI.Size(),
@@ -208,23 +207,23 @@ func (s *Store) EmptyTrash() error {
 	return os.RemoveAll(filepath.Join(s.root, trashDirName))
 }
 
-func (s *Store) Ingest(srcPath string, loc book.File, meta book.Meta) (book.Meta, drift.PathInfo, error) {
+func (s *Store) Ingest(srcPath string, loc book.File, meta book.Meta) (book.Meta, book.PathInfo, error) {
 	dir := s.AbsPath(loc.Dir())
 
 	canonicalizeMeta(&meta)
 
 	if err := atomicfs.MkdirAll(dir, 0o755); err != nil {
-		return meta, drift.PathInfo{}, err
+		return meta, book.PathInfo{}, err
 	}
 
 	// meta.toml goes first, since Walk ignores a directory without one. A book
 	// file placed before a failed meta write would sit where no reindex finds it.
 	if err := s.writeMeta(loc, &meta); err != nil {
-		return meta, drift.PathInfo{}, err
+		return meta, book.PathInfo{}, err
 	}
 
 	if err := atomicfs.Rename(srcPath, filepath.Join(dir, loc.Filename())); err != nil {
-		return meta, drift.PathInfo{}, err
+		return meta, book.PathInfo{}, err
 	}
 
 	mt, err := s.Stat(loc)
@@ -232,15 +231,15 @@ func (s *Store) Ingest(srcPath string, loc book.File, meta book.Meta) (book.Meta
 	return meta, mt, err
 }
 
-func (s *Store) Update(oldLoc, newLoc book.File, meta book.Meta) (book.Meta, drift.PathInfo, error) {
+func (s *Store) Update(oldLoc, newLoc book.File, meta book.Meta) (book.Meta, book.PathInfo, error) {
 	canonicalizeMeta(&meta)
 
 	if err := s.Move(oldLoc, newLoc); err != nil {
-		return meta, drift.PathInfo{}, err
+		return meta, book.PathInfo{}, err
 	}
 
 	if err := s.writeMeta(newLoc, &meta); err != nil {
-		return meta, drift.PathInfo{}, err
+		return meta, book.PathInfo{}, err
 	}
 
 	mt, err := s.Stat(newLoc)

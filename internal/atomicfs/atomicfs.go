@@ -11,9 +11,25 @@ import (
 	"path/filepath"
 )
 
+// Fault, when set, runs before each step that changes the filesystem, and its
+// error fails that step. Tests set it to inject faults.
+var Fault func() error
+
+func fault() error {
+	if Fault == nil {
+		return nil
+	}
+
+	return Fault()
+}
+
 // Write replaces path with data through a temp file named by pattern, in
 // os.CreateTemp form, beside it. A failure leaves path unchanged.
 func Write(path, pattern string, data []byte) error {
+	if err := fault(); err != nil {
+		return fmt.Errorf("creating temp file: %w", err)
+	}
+
 	tmp, err := os.CreateTemp(filepath.Dir(path), pattern)
 	if err != nil {
 		return fmt.Errorf("creating temp file: %w", err)
@@ -24,6 +40,10 @@ func Write(path, pattern string, data []byte) error {
 	defer os.Remove(tmpPath)
 
 	_, err = tmp.Write(data)
+	if err == nil {
+		err = fault()
+	}
+
 	if err == nil {
 		err = tmp.Sync()
 	}
@@ -49,6 +69,10 @@ func WriteRoot(root *os.Root, name string, data []byte) error {
 	tmpName := "." + name + ".tmp"
 	defer root.Remove(tmpName)
 
+	if err := fault(); err != nil {
+		return err
+	}
+
 	tmp, err := root.OpenFile(tmpName, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0o644)
 	if err != nil {
 		return err
@@ -67,6 +91,10 @@ func WriteRoot(root *os.Root, name string, data []byte) error {
 		return err
 	}
 
+	if err := fault(); err != nil {
+		return err
+	}
+
 	if err := root.Rename(tmpName, name); err != nil {
 		return err
 	}
@@ -80,6 +108,10 @@ func WriteRoot(root *os.Root, name string, data []byte) error {
 // error means nothing moved. The destination syncs first, so a crash between
 // the two can leave both names but cannot lose the file.
 func Rename(src, dst string) error {
+	if err := fault(); err != nil {
+		return err
+	}
+
 	if err := os.Rename(src, dst); err != nil {
 		return err
 	}
@@ -107,6 +139,10 @@ func RemoveAll(path, trash string) error {
 	}
 	// A directory per call, since an earlier copy under the same name may
 	// still be in the trash.
+	if err := fault(); err != nil {
+		return err
+	}
+
 	container, err := os.MkdirTemp(trash, "")
 	if err != nil {
 		return err
@@ -132,6 +168,10 @@ func RemoveAll(path, trash string) error {
 
 // Mkdir is os.Mkdir plus an fsync of the parent.
 func Mkdir(path string, perm os.FileMode) error {
+	if err := fault(); err != nil {
+		return err
+	}
+
 	if err := os.Mkdir(path, perm); err != nil {
 		return err
 	}
@@ -155,6 +195,10 @@ func MkdirAll(path string, perm os.FileMode) error {
 		parents = append(parents, filepath.Dir(dir))
 	}
 
+	if err := fault(); err != nil {
+		return err
+	}
+
 	if err := os.MkdirAll(path, perm); err != nil {
 		return err
 	}
@@ -173,6 +217,10 @@ func syncDir(d *os.File, err error) {
 	if err == nil {
 		defer d.Close()
 
+		err = fault()
+	}
+
+	if err == nil {
 		err = d.Sync()
 	}
 

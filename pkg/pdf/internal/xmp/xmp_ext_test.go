@@ -12,7 +12,6 @@ import (
 var (
 	title   = xml.Name{Space: xmp.NSDC, Local: "title"}
 	creator = xml.Name{Space: xmp.NSDC, Local: "creator"}
-	series  = xml.Name{Space: xmp.NSCalibre, Local: "series"}
 )
 
 // packet binds dc to the prefix d, so nothing passes by matching "dc:".
@@ -91,55 +90,5 @@ func TestEditReplacesEveryCopy(t *testing.T) {
 
 	if got := values(t, p, creator); !slices.Equal(got, []string{"Kept"}) {
 		t.Errorf("creator = %q", got)
-	}
-}
-
-func TestEditRemovesAPropertyWithoutValues(t *testing.T) {
-	out := parse(t, packet(`<r:Description><d:title>Old</d:title></r:Description>`)).Edit([]xmp.Property{{Name: title}})
-	if _, ok := parse(t, string(out)).Values(title); ok {
-		t.Errorf("title survived in\n%s", out)
-	}
-}
-
-// Save keeps the packet it read if a later step fails.
-func TestEditLeavesThePacketAlone(t *testing.T) {
-	p := parse(t, packet(`<r:Description d:creator="A"><d:title>Old</d:title></r:Description>`))
-	p.Edit([]xmp.Property{{Name: title}, {Name: creator}})
-
-	if got := slices.Concat(values(t, p, title), values(t, p, creator)); !slices.Equal(got, []string{"Old", "A"}) {
-		t.Errorf("after Edit, the packet holds %q", got)
-	}
-}
-
-func TestEditRoundTripsEachForm(t *testing.T) {
-	const awkward = "a \"b\" <c> & 'd'\r\n\te"
-
-	index := xml.Name{Space: xmp.NSCalibreSI, Local: "series_index"}
-
-	for name, p := range map[string]*xmp.Packet{
-		"new packet":       nil,
-		"self-closing RDF": parse(t, `<r:RDF xmlns:r="`+xmp.NSRDF+`"/>`),
-		"byte order mark":  parse(t, "\uFEFF"+`<?xml version="1.0"?>`+packet("")),
-	} {
-		t.Run(name, func(t *testing.T) {
-			got := parse(t, string(p.Edit([]xmp.Property{
-				{Name: title, Form: xmp.Alt, Values: []string{awkward}},
-				{Name: creator, Form: xmp.Seq, Values: []string{"B", "A"}},
-				{Name: series, Values: []string{awkward}, Qualifiers: map[xml.Name]string{index: "2"}},
-			})))
-
-			if v := values(t, got, title); !slices.Equal(v, []string{awkward}) {
-				t.Errorf("title = %q", v)
-			}
-
-			if v := values(t, got, creator); !slices.Equal(v, []string{"B", "A"}) {
-				t.Errorf("creator = %q", v)
-			}
-
-			items, _ := got.Items(series)
-			if len(items) != 1 || items[0].Value != awkward || items[0].Qualifiers[index] != "2" {
-				t.Errorf("series = %+v", items)
-			}
-		})
 	}
 }

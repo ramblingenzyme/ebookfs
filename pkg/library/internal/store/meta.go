@@ -9,7 +9,7 @@ import (
 	"github.com/BurntSushi/toml"
 
 	"github.com/ramblingenzyme/ebookfs/internal/atomicfs"
-	"github.com/ramblingenzyme/ebookfs/internal/util/sliceutil"
+	"github.com/ramblingenzyme/ebookfs/internal/sliceutil"
 	"github.com/ramblingenzyme/ebookfs/pkg/library/internal/book"
 )
 

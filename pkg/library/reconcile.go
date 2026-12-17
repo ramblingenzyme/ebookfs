@@ -1,6 +1,4 @@
-// Package reconcile decides whether the store and index disagree, then owns
-// the scan and rebuild that bring the index back in line.
-package reconcile
+package library
 
 import (
 	"fmt"
@@ -12,15 +10,14 @@ import (
 	"time"
 
 	"github.com/ramblingenzyme/ebookfs/pkg/library/internal/book"
-	"github.com/ramblingenzyme/ebookfs/pkg/library/internal/drift"
 	"github.com/ramblingenzyme/ebookfs/pkg/library/internal/formats"
 	"github.com/ramblingenzyme/ebookfs/pkg/library/internal/index"
 	"github.com/ramblingenzyme/ebookfs/pkg/library/internal/store"
 )
 
-// Run reconciles the index with the store. force skips the drift check and
-// rebuilds unconditionally.
-func Run(files *store.Store, idx *index.Index, reg *formats.Registry, force bool) error {
+// reconcile rebuilds the index from the store when the two disagree. force
+// skips the drift check and rebuilds unconditionally.
+func reconcile(files *store.Store, idx *index.Index, reg *formats.Registry, force bool) error {
 	var scan *storeScan
 
 	needs := force || needsReindex(idx)
@@ -97,7 +94,7 @@ func reindex(files *store.Store, idx *index.Index, reg *formats.Registry, scan *
 
 type storeScan struct {
 	entries []book.File
-	info    map[string]drift.PathInfo
+	info    map[string]book.PathInfo
 }
 
 // storeDrifted compares path, size, and mtimes without parsing the files. It
@@ -109,13 +106,13 @@ func storeDrifted(files *store.Store, idx *index.Index) (*storeScan, bool) {
 		return nil, true
 	}
 
-	onDisk := &storeScan{entries: entries, info: make(map[string]drift.PathInfo, len(entries))}
+	onDisk := &storeScan{entries: entries, info: make(map[string]book.PathInfo, len(entries))}
 	for _, e := range entries {
 		mt, err := files.Stat(e)
 		if err != nil {
 			slog.Warn("reindex: could not stat, recording as unreadable", "path", e.Dir(), "error", err)
 
-			mt = drift.PathInfo{}
+			mt = book.PathInfo{}
 		}
 
 		onDisk.info[e.Path] = mt
@@ -144,7 +141,7 @@ func scanEntries(files *store.Store, reg *formats.Registry, scan *storeScan) *sc
 	s := &scanState{
 		reg:       reg,
 		indexed:   make([]index.BookPath, 0, len(scan.entries)),
-		unindexed: make(map[string]drift.PathInfo),
+		unindexed: make(map[string]book.PathInfo),
 	}
 
 	var (
@@ -179,7 +176,7 @@ func scanEntries(files *store.Store, reg *formats.Registry, scan *storeScan) *sc
 	return s
 }
 
-func scanEntry(files *store.Store, s *scanState, known map[string]drift.PathInfo, e book.File) {
+func scanEntry(files *store.Store, s *scanState, known map[string]book.PathInfo, e book.File) {
 	var statDur, metaDur, parseDur time.Duration
 	defer func() { s.recordDurations(statDur, metaDur, parseDur) }()
 
@@ -188,7 +185,7 @@ func scanEntry(files *store.Store, s *scanState, known map[string]drift.PathInfo
 	statDur = time.Since(start)
 
 	if statErr != nil {
-		pi = drift.PathInfo{}
+		pi = book.PathInfo{}
 	}
 
 	start = time.Now()
@@ -259,7 +256,7 @@ func moveToCanonical(files *store.Store, indexed []index.BookPath) {
 
 // pathInfo reuses a successful drift-check observation, but retries an
 // unobserved path in case the file became readable before scanning.
-func pathInfo(files *store.Store, known map[string]drift.PathInfo, loc book.File) (drift.PathInfo, error) {
+func pathInfo(files *store.Store, known map[string]book.PathInfo, loc book.File) (book.PathInfo, error) {
 	if pi, ok := known[loc.Path]; ok && !pi.IsUnobserved() {
 		return pi, nil
 	}
@@ -282,7 +279,7 @@ type scanState struct {
 	reg       *formats.Registry
 	mu        sync.Mutex
 	indexed   []index.BookPath
-	unindexed map[string]drift.PathInfo
+	unindexed map[string]book.PathInfo
 	maxID     int64
 	statDur   time.Duration
 	metaDur   time.Duration
@@ -297,7 +294,7 @@ func (s *scanState) add(bp index.BookPath) {
 
 // skip records a directory the rebuild cannot index, so the next drift check
 // does not treat it as an unaccounted-for book.
-func (s *scanState) skip(path string, pi drift.PathInfo) {
+func (s *scanState) skip(path string, pi book.PathInfo) {
 	s.mu.Lock()
 	s.unindexed[path] = pi
 	s.mu.Unlock()

@@ -5,7 +5,6 @@ import (
 	"errors"
 
 	"github.com/ramblingenzyme/ebookfs/pkg/library/internal/book"
-	"github.com/ramblingenzyme/ebookfs/pkg/library/internal/drift"
 	"github.com/ramblingenzyme/ebookfs/pkg/library/internal/index/dbsqlc"
 )
 
@@ -55,7 +54,7 @@ func (o *Op) Cancel() {
 }
 
 // Put records mt as the file state drift detection compares against.
-func (o *Op) Put(b *book.Book, mt drift.PathInfo) error {
+func (o *Op) Put(b *book.Book, mt book.PathInfo) error {
 	return o.finish(func(q *dbsqlc.Queries) error { return o.idx.putBook(q, b, mt) })
 }
 

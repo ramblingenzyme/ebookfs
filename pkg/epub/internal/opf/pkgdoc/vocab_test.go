@@ -26,27 +26,6 @@ func pkgWithPrefix(t *testing.T, prefix string) *Doc {
 	return doc
 }
 
-func TestExpand(t *testing.T) {
-	const dcterms = "http://purl.org/dc/terms/"
-	for _, tc := range []struct {
-		name, prefix, in, want string
-	}{
-		{"unprefixed is the default vocabulary", "", "file-as", "file-as"},
-		{"reserved prefix needs no declaration", "", "dcterms:modified", dcterms + "modified"},
-		{"declared prefix resolves", "dct: " + dcterms, "dct:modified", dcterms + "modified"},
-		{"undeclared prefix is left alone", "", "dct:modified", "dct:modified"},
-		{"a declaration overrides a reserved prefix", "dcterms: http://example.com/#", "dcterms:modified", "http://example.com/#modified"},
-		{"empty stays empty", "", "", ""},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			d := pkgWithPrefix(t, tc.prefix)
-			if got := expand(tc.in, d.vocab.bindings()); got != tc.want {
-				t.Errorf("expand(%q) = %q, want %q", tc.in, got, tc.want)
-			}
-		})
-	}
-}
-
 // D.1.4: a whitespace-separated list of "prefix: URL" pairs, which real files
 // wrap.
 func TestBindingsParsesThePrefixAttribute(t *testing.T) {

@@ -11,12 +11,9 @@ import (
 	"time"
 
 	"github.com/ramblingenzyme/ebookfs/internal/atomicfs"
-	"github.com/ramblingenzyme/ebookfs/internal/util/syncutil"
 	"github.com/ramblingenzyme/ebookfs/pkg/library/internal/book"
-	"github.com/ramblingenzyme/ebookfs/pkg/library/internal/drift"
 	"github.com/ramblingenzyme/ebookfs/pkg/library/internal/formats"
 	"github.com/ramblingenzyme/ebookfs/pkg/library/internal/index"
-	"github.com/ramblingenzyme/ebookfs/pkg/library/internal/reconcile"
 	"github.com/ramblingenzyme/ebookfs/pkg/library/internal/store"
 )
 
@@ -41,7 +38,7 @@ type Library struct {
 
 	// bookMu serializes Edit and Delete on one book, so a cover rewrite cannot
 	// interleave with an edit moving the book directory.
-	bookMu syncutil.KeyedMutex
+	bookMu keyedMutex
 
 	// ingestMu serializes ingest from the duplicate check to the index write,
 	// so two uploads of one new book cannot both pass the check.
@@ -252,7 +249,7 @@ func (l *Library) Reindex() error {
 	l.mutateMu.Lock()
 	defer l.mutateMu.Unlock()
 
-	return reconcile.Run(l.store, l.index, l.formats, true)
+	return reconcile(l.store, l.index, l.formats, true)
 }
 
 // lockBook takes mutateMu for reading as well as the book's lock, so a caller
@@ -290,7 +287,7 @@ func applyMeta(m book.Meta, e Edits) book.Meta {
 	return m
 }
 
-func bookFromBib(bib book.Bib, meta book.Meta, f book.File, obs drift.PathInfo) *book.Book {
+func bookFromBib(bib book.Bib, meta book.Meta, f book.File, obs book.PathInfo) *book.Book {
 	b := book.NewBook(bib, meta, f)
 	b.Size = obs.Size
 

@@ -261,3 +261,53 @@ Type: Bug
 Priority: P3
 Description: Stopping the 9P server reads state that starting it writes, from another goroutine, with nothing ordering the two. A shutdown that arrives while the server is still starting, such as a signal straight after launch, races with it. The race detector reports it when a test starts and stops the server back to back.
 Label: frontend
+
+Created: Tue, 15 Dec 2026 13:40:23 +1100
+Id: ff8m
+Title: Replace the test suite with ebookfs-test's
+Status: ToDo
+Type: Epic
+Priority: P1
+Description: Replace this repo's test suite with the one built in ebookfs-test, which tests from the outside (9P, OPDS, kosync and each public package boundary) and found six bugs this suite missed. That work is tracked in ebookfs-test's own tasks; it is done when its mutation score on shared code meets this suite's. The mutation baseline is in ~/mut. ptah cannot link across repos, so the tasks here wait on that by note, not by blocker.
+Label: testing
+Note: 2026-12-15 13:40 Waiting on ebookfs-test: its task 'Mutation score at or above the old suite on shared code' is the gate for both tasks here.
+
+Created: Tue, 15 Dec 2026 13:40:23 +1100
+Id: 8339
+Title: Port the package restructure and fault-injection hooks
+Status: Done
+Type: Task
+Priority: P2
+Parent: ff8m
+Description: ebookfs-test's suite runs against a restructured tree: single-purpose packages folded into their users, a few utility packages moved up a level, and two fault-injection hooks, one before each disk change and one naming the index's database driver. Port both so the suite compiles here unchanged. Waits on ebookfs-test meeting its mutation bar, so this tree does not churn while the suite is still moving.
+Label: testing
+Note: 2026-12-15 13:40 Not ready despite ptah next: starts only once ebookfs-test's mutation-score task is done.
+Note: 2026-12-17 15:00 Applied ebookfs-test's 'Collapse single-purpose packages' and 'Add fault-injection hooks' commits. ebookfs-test's suite (at 7a771ac) compiles and passes against this tree in a scratch copy. Six old-suite packages no longer compile because their tests sit in moved packages.
+Note: 2026-12-17 15:09 Restructure and hooks ported; ebookfs-test's suite compiles and passes here.
+Closed: Thu, 17 Dec 2026 15:09:15 +1100
+
+Created: Tue, 15 Dec 2026 13:40:23 +1100
+Id: mqp8
+Title: Move the suite across and delete the old one
+Status: InProgress
+Type: Task
+Priority: P1
+Parent: ff8m
+Description: Bring the suite across in one change and delete this suite in the same one, so the repo is never without a suite or carrying two. The stale refactor scaffolding in testdata (the baseline script, test name and coverage lists) goes with it. AGENTS.md's test-file rules are rewritten to match the new suite's layout.
+Label: testing
+BlockedBy: 8339
+Note: 2026-12-17 15:03 Started together with 8339: old suite deleted, ebookfs-test's suite at 7a771ac copied in, test-only seams (lock.go flock, kosync snapshot) removed, lint config and scripts/loc taken from ebookfs-test. Open: AGENTS.md test-file rules, gitignored testdata/ scaffolding.
+Note: 2026-12-17 15:09 Suite moved from ebookfs-test at 7a771ac; old suite, test-only seams and testdata scaffolding removed; AGENTS.md test-file rules rewritten. Split of survivor files tracked in b7wy.
+Note: 2026-12-17 15:12 Reopened: ebookfs-test's gate (6mp7) is only half met. 100 mutants on shared files are killed by the old suite, survive the new one, and none is signed off as equivalent. Old suite deletion is staged, not committed.
+Note: 2026-12-17 15:24 Plan, three commits: (1) restructure/hooks port plus old suite pruned to 13 self-contained tests; (2) new test scaffolding plus old-suite assertions ported onto it for the rest of the 99 old-only mutants (~/mut/old_only_vs_new.md); (3) ebookfs-test's suite. TestIDEntryName needs a seeded library, so its mutants join the ported group.
+
+Created: Thu, 17 Dec 2026 15:08:54 +1100
+Id: b7wy
+Title: Split the mutation-survivor test files by concern
+Status: ToDo
+Type: Task
+Priority: P3
+Parent: ff8m
+Description: The epub and pdf packages each carry two test files named for how their tests were found (mutation survivors), which the test-file rules forbid. Move each test to the file for its concern: the package's black-box contract file, the malformed-input file, or the white-box file of the parser it reaches into. No test is added or dropped; the mutation score should not move.
+Label: testing
+BlockedBy: mqp8

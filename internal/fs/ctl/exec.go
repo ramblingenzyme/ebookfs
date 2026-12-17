@@ -9,7 +9,7 @@ import (
 	"strings"
 
 	"github.com/ramblingenzyme/ebookfs/internal/fs/textfmt"
-	"github.com/ramblingenzyme/ebookfs/internal/util/sliceutil"
+	"github.com/ramblingenzyme/ebookfs/internal/sliceutil"
 	"github.com/ramblingenzyme/ebookfs/pkg/library"
 )
 
