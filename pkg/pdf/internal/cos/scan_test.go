@@ -2,6 +2,7 @@ package cos
 
 import (
 	"fmt"
+	"reflect"
 	"strings"
 	"testing"
 )
@@ -27,6 +28,9 @@ func TestScanLiteral(t *testing.T) {
 		{"unknown escape", "(a\\zb)", "azb"},
 		{"crlf in string", "(a\r\nb)", "a\nb"}, // CR alone or CRLF → LF
 		{"cr in string", "(a\rb)", "a\nb"},
+		{"octal one digit", "(\\7a)", "\x07a"},
+		{"octal zero", "(\\0)", "\x00"},
+		{"empty", "()", ""},
 	}
 
 	for _, tc := range tests {
@@ -65,149 +69,56 @@ func TestScanIndirect(t *testing.T) {
 	}
 }
 
-func TestScanHexEscapeInName(t *testing.T) {
-	// /A#42B → "AB" since #42 = 'B'... no, #42 = 'B' ASCII.
-	// Actually #42 = 'B', so /A#42 → A followed by B.
-	input := "/A#42 "
-	s := NewScanner(strings.NewReader(input), int64(len(input)), 0)
+func TestScanObject(t *testing.T) {
+	for _, tc := range []struct {
+		name, input string
+		want        Object
+	}{
+		{"hex escape in a name", "/A#42 ", Name("AB")},
+		{"# before one character is kept", "/A#B", Name("A#B")},
+		{"# before no hex is kept", "/A#ZZx", Name("A#ZZx")},
+		{"negative number is no ref", "-1 0 R", int64(-1)},
+		{"object zero", "0 0 R", Ref{Num: 0, Gen: 0}},
+		{"generation zero", "42 0 R", Ref{Num: 42, Gen: 0}},
+		{"negative generation is no ref", "1 -1 R", int64(1)},
+		{"NUL ends a keyword", "null\x00", nil},
+		{"space before ]", "[1 2 ]", Array{int64(1), int64(2)}},
+		{"plus before a real", "+3.14 ", 3.14},
+		{"int64 extremes", "<</Max 9223372036854775807 /Neg -9223372036854775808>>", Dict{"Max": int64(1<<63 - 1), "Neg": int64(-1 << 63)}},
+	} {
+		s := NewScanner(strings.NewReader(tc.input), int64(len(tc.input)), 0)
 
-	obj, err := s.Object()
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	if obj != Name("AB") {
-		t.Errorf("got %q, want AB", obj)
-	}
-}
-
-func TestScanDeepDict(t *testing.T) {
-	// maxDepth+1 levels triggers the guard.
-	depth := maxDepth + 1
-	input := strings.Repeat("<< /a ", depth) + "1" + strings.Repeat(" >>", depth)
-	s := NewScanner(strings.NewReader(input), int64(len(input)), 0)
-
-	_, err := s.Object()
-	if err == nil {
-		t.Error("should reject nesting at maxDepth")
+		if got, err := s.Object(); err != nil || !reflect.DeepEqual(got, tc.want) {
+			t.Errorf("%s: %#v, %v, want %#v", tc.name, got, err, tc.want)
+		}
 	}
 }
 
-func TestScanDepthGuard(t *testing.T) {
-	// At maxDepth (100) brackets, the deepest tooDeep is 99: passes.
-	input := strings.Repeat("[", maxDepth) + strings.Repeat("]", maxDepth)
-	s := NewScanner(strings.NewReader(input), int64(len(input)), 0)
-
-	_, err := s.Object()
-	if err != nil {
-		t.Errorf("depth %d rejected: %v", maxDepth, err)
-	}
-
-	// One more triggers the guard: deepest tooDeep is 100 >= maxDepth.
-	input = strings.Repeat("[", maxDepth+1) + strings.Repeat("]", maxDepth+1)
-	s = NewScanner(strings.NewReader(input), int64(len(input)), 0)
-
-	_, err = s.Object()
-	if err == nil {
-		t.Error("depth maxDepth+1 should be rejected")
+// The reader ends a byte before the declared size, as a truncated file does.
+func TestScanObjectAtAShortReadersEnd(t *testing.T) {
+	if got, err := NewScanner(strings.NewReader("42 0 R"), 7, 0).Object(); err != nil || got != (Ref{Num: 42}) {
+		t.Errorf("%#v, %v", got, err)
 	}
 }
 
-func TestScanLiteralCRLF(t *testing.T) {
-	// §7.3.4.2: CR in a string → LF, and a following LF is consumed.
-	input := "(a\r\nb)"
-	s := NewScanner(strings.NewReader(input), int64(len(input)), 0)
-	s.pos++ // skip (
-
-	got, err := s.literal()
-	if err != nil {
-		t.Fatal(err)
-	}
-	// Should get "a\nb" — CR converted to LF, CRLF → single LF.
-	if string(got) != "a\nb" {
-		t.Errorf("got %q, want 'a\\nb'", got)
-	}
-}
-
-func TestScanOctalOneDigit(t *testing.T) {
-	// One-digit octal: \7 = 0o7 = bell.
-	input := "(\\7a)"
-	s := NewScanner(strings.NewReader(input), int64(len(input)), 0)
-	s.pos++
-
-	got, err := s.literal()
-	if err != nil {
-		t.Fatal(err)
+func TestScanRejects(t *testing.T) {
+	for name, input := range map[string]string{
+		"bare plus":            "+ ",
+		"arrays past maxDepth": strings.Repeat("[", maxDepth+1) + strings.Repeat("]", maxDepth+1),
+		"dicts past maxDepth":  strings.Repeat("<< /a ", maxDepth+1) + "1" + strings.Repeat(" >>", maxDepth+1),
+	} {
+		if _, err := NewScanner(strings.NewReader(input), int64(len(input)), 0).Object(); err == nil {
+			t.Errorf("%s accepted", name)
+		}
 	}
 
-	if got[0] != 7 || got[1] != 'a' {
-		t.Errorf("got %v", []byte(got))
-	}
-}
-
-func TestScanExpectError(t *testing.T) {
-	// Expect at EOF → error.
-	s := NewScanner(strings.NewReader(""), 0, 0)
-	if err := s.Expect("endobj"); err == nil {
-		t.Error("expect at EOF should error")
-	}
-}
-
-func TestScanNegativeRefNumber(t *testing.T) {
-	// Negative numbers don't form refs: "-1 0 R" → int(-1) then separate tokens.
-	input := "-1 0 R"
-	s := NewScanner(strings.NewReader(input), int64(len(input)), 0)
-
-	obj, err := s.Object()
-	if err != nil {
-		t.Fatal(err)
+	atLimit := strings.Repeat("[", maxDepth) + strings.Repeat("]", maxDepth)
+	if _, err := NewScanner(strings.NewReader(atLimit), int64(len(atLimit)), 0).Object(); err != nil {
+		t.Errorf("arrays at maxDepth: %v", err)
 	}
 
-	n, ok := Int(obj)
-	if !ok || n != -1 {
-		t.Errorf("got %v (%T), want -1", obj, obj)
-	}
-}
-
-func TestScanOctalBoundary(t *testing.T) {
-	// Octal \0 → null byte.
-	input := "(\\0)"
-	s := NewScanner(strings.NewReader(input), int64(len(input)), 0)
-	s.pos++
-
-	got, err := s.literal()
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	if len(got) != 1 || got[0] != 0 {
-		t.Errorf("got %v", []byte(got))
-	}
-}
-
-func TestScanRefZeroZero(t *testing.T) {
-	// Object 0 gen 0 is technically a ref — PDF spec allows it structurally.
-	input := "0 0 R"
-	s := NewScanner(strings.NewReader(input), int64(len(input)), 0)
-
-	obj, err := s.Object()
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	ref, ok := obj.(Ref)
-	if !ok || ref.Num != 0 || ref.Gen != 0 {
-		t.Errorf("got %v", obj)
-	}
-}
-
-func TestScanNumberOnlyPlus(t *testing.T) {
-	// "+" alone is not a number.
-	s := NewScanner(strings.NewReader("+ "), 2, 0)
-
-	_, err := s.Object()
-	if err == nil {
-		t.Error("bare + should error")
+	if err := NewScanner(strings.NewReader(""), 0, 0).Expect("endobj"); err == nil {
+		t.Error("Expect at EOF accepted")
 	}
 }
 
@@ -245,119 +156,5 @@ func TestScanIntMax(t *testing.T) {
 
 	if n != 1<<63-1 {
 		t.Errorf("n = %d, want %d", n, int64(1<<63-1))
-	}
-}
-
-func TestScanRefZeroGen(t *testing.T) {
-	// Zero generation is valid.
-	s := NewScanner(strings.NewReader("42 0 R"), 7, 0)
-
-	obj, err := s.Object()
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	ref, ok := obj.(Ref)
-	if !ok {
-		t.Fatalf("got %T", obj)
-	}
-
-	if ref.Num != 42 || ref.Gen != 0 {
-		t.Errorf("ref = %v", ref)
-	}
-}
-
-func TestScanKeywordWithNull(t *testing.T) {
-	// Null byte is a delimiter (below '!').
-	input := "null\x00"
-	s := NewScanner(strings.NewReader(input), int64(len(input)), 0)
-
-	obj, err := s.Object()
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	if obj != nil {
-		t.Errorf("got %v", obj)
-	}
-}
-
-func TestScanRefNegativeGen(t *testing.T) {
-	// "1 -1 R" — gen is negative. numberOrRef checks gen >= 0.
-	// So this should NOT parse as a ref. First call gets "1" as int.
-	input := "1 -1 R"
-	s := NewScanner(strings.NewReader(input), int64(len(input)), 0)
-
-	obj, err := s.Object()
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	n, ok := Int(obj)
-	if !ok || n != 1 {
-		t.Errorf("got %v (%T), want int64(1)", obj, obj)
-	}
-}
-
-func TestScanLiteralEmpty(t *testing.T) {
-	s := NewScanner(strings.NewReader("()"), 2, 0)
-	s.pos++
-
-	got, err := s.literal()
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	if string(got) != "" {
-		t.Errorf("got %q, want empty", got)
-	}
-}
-
-func TestScanArrayTrailingWhitespace(t *testing.T) {
-	input := "[1 2 ]"
-	s := NewScanner(strings.NewReader(input), int64(len(input)), 0)
-
-	obj, err := s.Object()
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	a, ok := obj.(Array)
-	if !ok || len(a) != 2 {
-		t.Errorf("got %v", obj)
-	}
-}
-
-func TestScanNumberPlusFloat2(t *testing.T) {
-	input := "+3.14 "
-	s := NewScanner(strings.NewReader(input), int64(len(input)), 0)
-
-	obj, err := s.Object()
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	f, ok := obj.(float64)
-	if !ok || f != 3.14 {
-		t.Errorf("got %v", obj)
-	}
-}
-
-func TestScanDictLargeValues(t *testing.T) {
-	input := "<</Max 9223372036854775807 /Neg -9223372036854775808>>"
-	s := NewScanner(strings.NewReader(input), int64(len(input)), 0)
-
-	obj, err := s.Object()
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	d := obj.(Dict)
-	if n, _ := Int(d["Max"]); n != 1<<63-1 {
-		t.Errorf("Max = %d", n)
-	}
-
-	if n, _ := Int(d["Neg"]); n != -(1 << 63) {
-		t.Errorf("Neg = %d", n)
 	}
 }

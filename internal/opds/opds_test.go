@@ -42,6 +42,9 @@ type atomFeed struct {
 	} `xml:"link"`
 	Entries []struct {
 		Title string `xml:"title"`
+		Link  struct {
+			Href string `xml:"href,attr"`
+		} `xml:"link"`
 	} `xml:"entry"`
 	TotalResults int `xml:"totalResults"`
 	ItemsPerPage int `xml:"itemsPerPage"`
@@ -79,26 +82,30 @@ func getFeed(t *testing.T, u string) (atomFeed, *url.URL) {
 	return feed, resp.Request.URL
 }
 
-func TestPagination(t *testing.T) {
+func openLibrary(t *testing.T) *library.Library {
+	t.Helper()
+
 	dir := t.TempDir()
 
-	lib, err := library.Open(library.Config{
-		Root:      dir + "/lib",
-		InboxTemp: dir + "/tmp",
-		IndexPath: dir + "/index.db",
-	})
+	lib, err := library.Open(library.Config{Root: dir + "/lib", InboxTemp: dir + "/tmp", IndexPath: dir + "/index.db"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer lib.Close()
+
+	t.Cleanup(func() { lib.Close() })
+
+	return lib
+}
+
+func ingest(t *testing.T, lib *library.Library, data []byte) *library.Book {
+	t.Helper()
 
 	h, err := lib.CreateIngest()
-	if err != nil {
-		t.Fatal(err)
+	if err == nil {
+		_, err = h.WriteAt(data, 0)
 	}
 
-	data := epubtest.Bytes(epubtest.Simple("Book 001", "Author"), nil)
-	if _, err := h.WriteAt(data, 0); err != nil {
+	if err != nil {
 		t.Fatal(err)
 	}
 
@@ -106,6 +113,12 @@ func TestPagination(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+
+	return b
+}
+
+func TestPagination(t *testing.T) {
+	b := ingest(t, openLibrary(t), epubtest.Bytes(epubtest.Simple("Book 001", "Author"), nil))
 
 	const total = 53
 
@@ -214,25 +227,7 @@ func getBody(t *testing.T, u string) string {
 }
 
 func TestNavCountsAndFilters(t *testing.T) {
-	dir := t.TempDir()
-
-	lib, err := library.Open(library.Config{
-		Root: dir + "/lib", InboxTemp: dir + "/tmp", IndexPath: dir + "/index.db",
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer lib.Close()
-
-	h, _ := lib.CreateIngest()
-	if _, err := h.WriteAt(epubtest.Bytes(epubtest.Simple("Book 001", "Author"), nil), 0); err != nil {
-		t.Fatal(err)
-	}
-
-	b, err := h.Ingest()
-	if err != nil {
-		t.Fatal(err)
-	}
+	b := ingest(t, openLibrary(t), epubtest.Bytes(epubtest.Simple("Book 001", "Author"), nil))
 
 	fl := &facetedLibrary{
 		books:   []*library.Book{b},
@@ -306,15 +301,7 @@ func TestNavCountsAndFilters(t *testing.T) {
 }
 
 func TestPublicationContentAndCover(t *testing.T) {
-	dir := t.TempDir()
-
-	lib, err := library.Open(library.Config{
-		Root: dir + "/lib", InboxTemp: dir + "/tmp", IndexPath: dir + "/index.db",
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer lib.Close()
+	lib := openLibrary(t)
 
 	opf := epubtest.OPF("3.0", `<dc:identifier>urn:isbn:9780000000002</dc:identifier>
 <dc:title>Rich</dc:title><dc:creator>Ann</dc:creator>
@@ -325,16 +312,7 @@ func TestPublicationContentAndCover(t *testing.T) {
 <meta refines="#s" property="collection-type">series</meta>
 <meta refines="#s" property="group-position">2.1</meta>`)
 	data := epubtest.Bytes(opf, nil)
-
-	h, _ := lib.CreateIngest()
-	if _, err := h.WriteAt(data, 0); err != nil {
-		t.Fatal(err)
-	}
-
-	b, err := h.Ingest()
-	if err != nil {
-		t.Fatal(err)
-	}
+	b := ingest(t, lib, data)
 
 	tags := []string{"scifi"}
 
@@ -485,25 +463,7 @@ func (c *contentLibrary) Series() ([]library.Facet, error)  { return nil, nil }
 func (c *contentLibrary) Tags() ([]library.Facet, error)    { return nil, nil }
 
 func TestContentAndCoverErrors(t *testing.T) {
-	dir := t.TempDir()
-
-	lib, err := library.Open(library.Config{
-		Root: dir + "/lib", InboxTemp: dir + "/tmp", IndexPath: dir + "/index.db",
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer lib.Close()
-
-	h, _ := lib.CreateIngest()
-	if _, err := h.WriteAt(epubtest.Bytes(epubtest.Simple("Book", "Author"), nil), 0); err != nil {
-		t.Fatal(err)
-	}
-
-	b, err := h.Ingest()
-	if err != nil {
-		t.Fatal(err)
-	}
+	b := ingest(t, openLibrary(t), epubtest.Bytes(epubtest.Simple("Book", "Author"), nil))
 
 	cl := &contentLibrary{book: b, contentErr: errors.New("boom")}
 	server := httptest.NewServer(opds.NewHandler(cl, ""))
@@ -549,5 +509,87 @@ func TestRootMediaTypes(t *testing.T) {
 	if !strings.Contains(root, `href="/opds/feed/all"`) || !strings.Contains(root, `href="/opds/feed/author"`) ||
 		strings.Count(root, "kind=acquisition") < 1 || strings.Count(root, "kind=navigation") < 1 {
 		t.Errorf("root media types:\n%s", root)
+	}
+}
+
+// A facet value reaches its feed's href verbatim. A slash and a space each
+// broke the link when the value was a path segment.
+func TestFacetLinksRoundTripAwkwardNames(t *testing.T) {
+	lib := openLibrary(t)
+	b := ingest(t, lib, epubtest.Bytes(epubtest.Simple("Either/Or", "Søren Kierkegaard"), nil))
+	ingest(t, lib, epubtest.Bytes(epubtest.Simple("Fear and Trembling", "Søren Kierkegaard"), nil))
+
+	if _, err := lib.Edit(b.ID(), library.Edits{Tags: &[]string{"moral philosophy/ethics"}}); err != nil {
+		t.Fatal(err)
+	}
+
+	server := httptest.NewServer(opds.NewHandler(lib, ""))
+	defer server.Close()
+
+	nav, navURL := getFeed(t, server.URL+"/opds/feed/tag")
+	if len(nav.Entries) != 1 || nav.Entries[0].Title != "moral philosophy/ethics" {
+		t.Fatalf("tag listing %+v", nav.Entries)
+	}
+
+	link, err := url.Parse(nav.Entries[0].Link.Href)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	books, _ := getFeed(t, navURL.ResolveReference(link).String())
+	if len(books.Entries) != 1 || books.Entries[0].Title != "Either/Or" {
+		t.Errorf("books behind the tag %+v", books.Entries)
+	}
+}
+
+// An author with no books gets an empty feed, since the catalog cannot tell
+// a name with no books from one nobody has filed.
+func TestUnknownAuthorIsAnEmptyFeed(t *testing.T) {
+	lib := openLibrary(t)
+	ingest(t, lib, epubtest.Bytes(epubtest.Simple("Dune", "Frank Herbert"), nil))
+
+	server := httptest.NewServer(opds.NewHandler(lib, ""))
+	defer server.Close()
+
+	if feed, _ := getFeed(t, server.URL+"/opds/feed/author?value=Nobody"); len(feed.Entries) != 0 {
+		t.Errorf("entries %+v, want none", feed.Entries)
+	}
+}
+
+// Real epubs carry partial dates, and calibre writes a zoneless datetime. A
+// date in none of these shapes is left out.
+func TestIssuedDateShapes(t *testing.T) {
+	lib := openLibrary(t)
+	want := map[string]string{
+		"2010-05-17T08:30:00": "2010-05-17", "2010-05-17": "2010-05-17", "2010-05": "2010-05-01", "2010": "2010-01-01", "May 2010": "",
+	}
+
+	for date := range want {
+		opf := epubtest.OPF("3.0", "<dc:title>"+date+"</dc:title><dc:creator>A</dc:creator><dc:date>"+date+"</dc:date>")
+		ingest(t, lib, epubtest.Bytes(opf, nil))
+	}
+
+	server := httptest.NewServer(opds.NewHandler(lib, ""))
+	defer server.Close()
+
+	var feed struct {
+		Entries []struct {
+			Title  string `xml:"title"`
+			Issued string `xml:"issued"`
+		} `xml:"entry"`
+	}
+
+	if err := xml.Unmarshal([]byte(getBody(t, server.URL+"/opds/feed/all")), &feed); err != nil {
+		t.Fatal(err)
+	}
+
+	for _, e := range feed.Entries {
+		if e.Issued != want[e.Title] {
+			t.Errorf("%q issued as %q, want %q", e.Title, e.Issued, want[e.Title])
+		}
+	}
+
+	if len(feed.Entries) != len(want) {
+		t.Errorf("%d entries, want %d", len(feed.Entries), len(want))
 	}
 }

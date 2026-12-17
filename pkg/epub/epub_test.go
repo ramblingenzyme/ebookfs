@@ -14,6 +14,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"testing/synctest"
 
 	"github.com/beevik/etree"
 
@@ -234,7 +235,7 @@ func TestSpecCases(t *testing.T) {
 	// content, so it does not block an edit. TestSaveRefuses covers real
 	// encryption.
 	t.Run("font obfuscation", func(t *testing.T) {
-		for _, algo := range []string{"http://www.idpf.org/2008/embedding", "http://ns.adobe.com/pdf/enc#RC"} {
+		for _, algo := range []string{"http://www.idpf.org/2008/embedding", "http://ns.adobe.com/pdf/enc#RC", "\n  http://www.idpf.org/2008/embedding\n"} {
 			enc := `<encryption xmlns="urn:oasis:names:tc:opendocument:xmlns:container" xmlns:enc="http://www.w3.org/2001/04/xmlenc#"><enc:EncryptedData><enc:EncryptionMethod Algorithm="` +
 				algo + `"/><enc:CipherData><enc:CipherReference URI="OEBPS/font.otf"/></enc:CipherData></enc:EncryptedData></encryption>`
 
@@ -265,7 +266,7 @@ func TestSpecCases(t *testing.T) {
 	})
 }
 
-// OCF §4.3.3: mimetype first, stored, exact, whatever the source did.
+// OCF §4.3.3: mimetype first, once, stored, exact, whatever the source did.
 func TestSaveNormalisesMimetypeAndKeepsEntryOrder(t *testing.T) {
 	var buf bytes.Buffer
 
@@ -273,7 +274,7 @@ func TestSaveNormalisesMimetypeAndKeepsEntryOrder(t *testing.T) {
 	raw := epubtest.Bytes(epubtest.Simple("T", "A"), map[string]string{"z/extra": "x"})
 	src, _ := zip.NewReader(bytes.NewReader(raw), int64(len(raw)))
 
-	for _, f := range append(src.File[1:], src.File[0]) {
+	for _, f := range append(src.File[1:], src.File[0], src.File[0]) {
 		w, err := zw.CreateHeader(&zip.FileHeader{Name: f.Name, Method: zip.Deflate})
 		rc, _ := f.Open()
 
@@ -325,18 +326,31 @@ func TestSaveRefuses(t *testing.T) {
 	enc := func(uri string) string {
 		return `<encryption xmlns="urn:oasis:names:tc:opendocument:xmlns:container" xmlns:enc="http://www.w3.org/2001/04/xmlenc#"><enc:EncryptedData><enc:EncryptionMethod Algorithm="http://www.w3.org/2001/04/xmlenc#aes256-cbc"/><enc:CipherData><enc:CipherReference URI="` + uri + `"/></enc:CipherData></enc:EncryptedData></encryption>`
 	}
+	// rootedAt moves the package document to entry, which container.xml and
+	// encryption.xml both name as uri.
+	rootedAt := func(entry, uri string) map[string]string {
+		return map[string]string{
+			"OEBPS/content.opf": "", entry: epubtest.Simple("T"), "META-INF/encryption.xml": enc(uri),
+			"META-INF/container.xml": `<container xmlns="urn:oasis:names:tc:opendocument:xmlns:container" version="1.0"><rootfiles><rootfile full-path="` +
+				uri + `" media-type="application/oebps-package+xml"/></rootfiles></container>`,
+		}
+	}
 
 	for name, tc := range map[string]struct {
 		extra       map[string]string
 		edit        func(*epub.Book) error
 		editRefuses bool
 	}{
-		"signed":             {map[string]string{"META-INF/signatures.xml": "<signatures/>"}, nil, false},
-		"encrypted package":  {map[string]string{"META-INF/encryption.xml": enc("OEBPS/content.opf")}, nil, false},
-		"encrypted cover":    {map[string]string{"META-INF/encryption.xml": enc("OEBPS/cover.png")}, func(b *epub.Book) error { return b.SetCover(epubtest.PNG(1, 1)) }, false},
-		"bad encryption":     {map[string]string{"META-INF/encryption.xml": "<"}, nil, false},
-		"control character":  {nil, func(b *epub.Book) error { b.Authors = []epub.Author{{Name: "a\x01"}}; return nil }, false},
-		"cover not an image": {nil, func(b *epub.Book) error { return b.SetCover([]byte("nope")) }, true},
+		"signed":            {map[string]string{"META-INF/signatures.xml": "<signatures/>"}, nil, false},
+		"encrypted package": {map[string]string{"META-INF/encryption.xml": enc("OEBPS/content.opf")}, nil, false},
+		"encrypted cover":   {map[string]string{"META-INF/encryption.xml": enc("OEBPS/cover.png")}, func(b *epub.Book) error { return b.SetCover(epubtest.PNG(1, 1)) }, false},
+		"bad encryption":    {map[string]string{"META-INF/encryption.xml": "<"}, nil, false},
+		// CipherReference/@URI is a URL, so a space in the entry name arrives
+		// as %20. Some producers write "%20" literally in both places instead.
+		"encrypted package declared as a URL": {rootedAt("OEBPS/my book.opf", "OEBPS/my%20book.opf"), nil, false},
+		"encrypted package named literally":   {rootedAt("OEBPS/a%20b.opf", "OEBPS/a%20b.opf"), nil, false},
+		"control character":                   {nil, func(b *epub.Book) error { b.Authors = []epub.Author{{Name: "a\x01"}}; return nil }, false},
+		"cover not an image":                  {nil, func(b *epub.Book) error { return b.SetCover([]byte("nope")) }, true},
 	} {
 		t.Run(name, func(t *testing.T) {
 			p := filepath.Join(t.TempDir(), "b.epub")
@@ -400,13 +414,21 @@ func TestSaveRefuses(t *testing.T) {
 	}
 }
 
-// Without a declared cover, an image whose id says "cover" is taken as one.
+// Without a declared cover, an image whose id says "cover" is taken as one,
+// the last if several match (guessCover says why). A cover meta naming no item
+// falls through to the guess.
 func TestCoverFallbacks(t *testing.T) {
 	undeclared := strings.Replace(epubtest.OPF("3.0", "<dc:title>T</dc:title>"), ` properties="cover-image"`, "", 1)
+	thumbFirst := strings.Replace(undeclared, `<item id="cover"`, `<item id="cover-thumb" href="thumb.png" media-type="image/png"/><item id="cover"`, 1)
+	dangling := strings.Replace(epubtest.OPF("2.0", "<dc:title>T</dc:title>"), `<meta name="cover" content="cover"/>`, `<meta name="cover" content="gone"/>`, 1)
+	otherProperty := strings.Replace(epubtest.OPF("3.0", "<dc:title>T</dc:title>"), `<item id="cover"`, `<item id="other" href="other.gif" media-type="image/gif" properties="mathml"/><item id="cover"`, 1)
 
 	for opf, want := range map[string]string{
 		undeclared: "OEBPS/cover.png",
 		strings.Replace(undeclared, `id="cover"`, `id="img"`, 1): "",
+		thumbFirst:    "OEBPS/cover.png",
+		dangling:      "OEBPS/cover.png",
+		otherProperty: "OEBPS/cover.png",
 	} {
 		p := filepath.Join(t.TempDir(), "b.epub")
 		epubtest.Write(t, p, epubtest.Bytes(opf, nil))
@@ -418,7 +440,7 @@ func TestCoverFallbacks(t *testing.T) {
 		setErr := b.SetCover(epubtest.PNG(2, 2))
 		b.Close()
 
-		if b.CoverPath() != want || (want == "") != errors.Is(coverErr, epub.ErrNoCover) || (want == "") != (setErr != nil) {
+		if b.CoverPath() != want || (want == "") != errors.Is(coverErr, epub.ErrNoCover) || (want == "") != errors.Is(setErr, epub.ErrNoCover) {
 			t.Errorf("cover %q, Cover %v, SetCover %v", b.CoverPath(), coverErr, setErr)
 		}
 	}
@@ -447,8 +469,62 @@ func TestSaveRespectsReboundPrefixes(t *testing.T) {
 	}
 }
 
+// Repeated edits must not grow the file. Elements an edit removes and another
+// re-adds move to the end, so the first round may reorder. After that, two
+// edits taken in turn reach the same bytes every round. synctest freezes the
+// clock that stamps dcterms:modified.
+func TestAlternatingEditsReachAFixedPoint(t *testing.T) {
+	rebinding := strings.Replace(epubtest.OPF("3.0", `<dc:title>T</dc:title><meta property="dcterms:modified">theirs</meta>`),
+		`unique-identifier="uid"`, `unique-identifier="uid" prefix="dcterms: http://example.com/ marc: http://example.com/m/"`, 1)
+
+	a := epub.Metadata{
+		Title: "New", SortTitle: "New, The",
+		Authors:     []epub.Author{{Name: "Rick Roe", SortName: "Roe, Rick"}, {Name: "Jane Doe", SortName: "Doe, J."}},
+		Series:      &epub.Series{Name: "Cycle", Index: "1.5"},
+		Description: "d", Language: "fr", Publisher: "P2", Rights: "All",
+		Subjects:     []string{"Kept", "New"},
+		Contributors: []epub.Contributor{{Name: "Ed Itor", Role: "trl"}, {Name: "Ann"}},
+	}
+	b := epub.Metadata{
+		Title: "Other", Authors: []epub.Author{{Name: "Solo"}}, Language: "en",
+		Subjects: []string{"Else"}, Contributors: []epub.Contributor{{Name: "Ed Itor", Role: "edt"}},
+	}
+
+	for name, opf := range map[string]string{
+		"epub2": epubtest.OPF("2.0", meta2), "epub3": epubtest.OPF("3.0", meta3), "rebound prefix": rebinding,
+	} {
+		t.Run(name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				p := filepath.Join(t.TempDir(), "b.epub")
+				epubtest.Write(t, p, epubtest.Bytes(opf, nil))
+
+				var opfs []string
+
+				for _, md := range []epub.Metadata{a, b, a, b, a} {
+					bk, err := epub.Open(p)
+					epubtest.Must(t, err)
+
+					bk.Metadata = md
+					epubtest.Must(t, bk.Save())
+
+					got, err := bk.ReadEntry(bk.PackagePath())
+					epubtest.Must(t, err)
+					bk.Close()
+
+					opfs = append(opfs, string(got))
+				}
+
+				if opfs[2] != opfs[4] {
+					t.Errorf("a later round changed the file\n--- round two ---\n%s\n--- round three ---\n%s", opfs[2], opfs[4])
+				}
+			})
+		})
+	}
+}
+
 // A cover is replaced in place, so only the same format fits. The page that
 // shows it takes the new size, except where it sizes by percentage.
+// The page uses &nbsp;, which §6.1.2 allows in a content document.
 func TestSetCoverFormats(t *testing.T) {
 	var jpg bytes.Buffer
 	epubtest.Must(t, jpeg.Encode(&jpg, image.NewGray(image.Rect(0, 0, 5, 7)), nil))
@@ -460,18 +536,18 @@ func TestSetCoverFormats(t *testing.T) {
 		return epubtest.Bytes(opf, map[string]string{
 			"OEBPS/cover.png":   "",
 			"OEBPS/" + name:     jpg.String(),
-			"OEBPS/cover.xhtml": `<html xmlns="http://www.w3.org/1999/xhtml"><body><img src="` + name + `" width="50%" height="9"/></body></html>`,
+			"OEBPS/cover.xhtml": `<html xmlns="http://www.w3.org/1999/xhtml"><head><title>Cover&nbsp;Page</title></head><body><img src="` + name + `" width="50%" height="9"/></body></html>`,
 		})
 	}
 
 	for _, c := range []struct {
 		name, mediaType string
 		img             []byte
-		ok              bool
+		want            error
 	}{
-		{"cover.jpg", "image/jpeg", jpg.Bytes(), true},
-		{"cover.jpg", "image/jpeg", epubtest.PNG(1, 1), false},
-		{"cover.gif", "image/gif", jpg.Bytes(), false},
+		{"cover.jpg", "image/jpeg", jpg.Bytes(), nil},
+		{"cover.jpg", "image/jpeg", epubtest.PNG(1, 1), epub.ErrInvalidValue},
+		{"cover.gif", "image/gif", jpg.Bytes(), epub.ErrUneditable},
 	} {
 		p := filepath.Join(t.TempDir(), "b.epub")
 		epubtest.Write(t, p, withCover(c.name, c.mediaType))
@@ -479,7 +555,7 @@ func TestSetCoverFormats(t *testing.T) {
 		b, err := epub.Open(p)
 		epubtest.Must(t, err)
 
-		if err := b.SetCover(c.img); (err == nil) != c.ok {
+		if err := b.SetCover(c.img); !errors.Is(err, c.want) {
 			t.Fatalf("%s: SetCover %v", c.name, err)
 		}
 
@@ -488,7 +564,7 @@ func TestSetCoverFormats(t *testing.T) {
 		page, _ := b.ReadEntry("OEBPS/cover.xhtml")
 		b.Close()
 
-		if c.ok && !strings.Contains(string(page), `width="50%" height="7"`) {
+		if c.want == nil && !strings.Contains(string(page), `width="50%" height="7"`) {
 			t.Errorf("cover page not refitted:\n%s", page)
 		}
 	}
@@ -584,6 +660,30 @@ div > img { width: 100%; }
 	}
 }
 
+// The spine is where a cover page is looked for when the guide names none. An
+// encrypted cover page is left alone.
+func TestSetCoverRefitsTheSpineCoverPage(t *testing.T) {
+	const page = `<html xmlns="http://www.w3.org/1999/xhtml"><body><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 4 4"><image width="4" height="4" href="cover.png"/></svg></body></html>`
+
+	spine := strings.Replace(epubtest.OPF("3.0", "<dc:title>T</dc:title>"), `href="p.xhtml"`, `href="cover.xhtml"`, 1)
+	encrypted := `<encryption xmlns="urn:oasis:names:tc:opendocument:xmlns:container" xmlns:enc="http://www.w3.org/2001/04/xmlenc#"><enc:EncryptedData><enc:EncryptionMethod Algorithm="http://www.w3.org/2001/04/xmlenc#aes256-cbc"/><enc:CipherData><enc:CipherReference URI="OEBPS/cover.xhtml"/></enc:CipherData></enc:EncryptedData></encryption>`
+
+	for _, tc := range []struct {
+		name  string
+		extra map[string]string
+		refit bool
+	}{
+		{"plain", map[string]string{"OEBPS/content.opf": spine, "OEBPS/cover.xhtml": page}, true},
+		{"encrypted", map[string]string{"OEBPS/content.opf": spine, "OEBPS/cover.xhtml": page, "META-INF/encryption.xml": encrypted}, false},
+	} {
+		b, _ := edit(t, "3.0", "", tc.extra, func(b *epub.Book) { epubtest.Must(t, b.SetCover(epubtest.PNG(10, 8))) })
+
+		if got := strings.Contains(entry(t, b, "OEBPS/cover.xhtml"), `viewBox="0 0 10 8"`); got != tc.refit {
+			t.Errorf("%s: refitted = %v, want %v", tc.name, got, tc.refit)
+		}
+	}
+}
+
 // The spine is where a cover page is looked for when the guide names none.
 func TestSetCoverWithoutASpine(t *testing.T) {
 	for name, spine := range map[string]string{"no spine": "", "empty spine": "<spine/>"} {
@@ -643,6 +743,37 @@ func TestAuthorEditReusesCreatorsAndPlacesARepeatOnce(t *testing.T) {
 	}
 }
 
+// An alternate-script refinement describes one name, so it stays with its
+// author through a reorder and leaves with them. A renamed author is a new
+// person to the writer, so the old name's script goes too. The spec is silent
+// on all three, so the rule is ours.
+func TestAuthorEditKeepsAnUnmanagedRefinementWithItsAuthor(t *testing.T) {
+	const meta = `<dc:title>T</dc:title><dc:creator id="c1">Jane Doe</dc:creator>
+<meta refines="#c1" property="alternate-script" xml:lang="ja">ドゥ・ジェーン</meta>`
+
+	for name, tc := range map[string]struct {
+		authors []epub.Author
+		kept    bool
+	}{
+		"reorder": {[]epub.Author{{Name: "Bob Jones"}, {Name: "Jane Doe"}}, true},
+		"drop":    {[]epub.Author{{Name: "Bob Jones"}}, false},
+		"rename":  {[]epub.Author{{Name: "Janet Doe"}}, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			_, opf := edit(t, "3.0", meta, nil, func(b *epub.Book) { b.Authors = tc.authors })
+
+			script := strings.Count(opf, `refines="#c1" property="alternate-script"`)
+			if want := map[bool]int{true: 1, false: 0}[tc.kept]; script != want || (!tc.kept && strings.Contains(opf, "ドゥ")) {
+				t.Errorf("alternate-script refinements on c1 = %d, want %d:\n%s", script, want, opf)
+			}
+
+			if tc.kept && !strings.Contains(opf, `<dc:creator id="c1">Jane Doe</dc:creator>`) {
+				t.Errorf("Jane Doe lost the element her refinement points at:\n%s", opf)
+			}
+		})
+	}
+}
+
 // Save hands the Book the rewritten file, so a second save lands in the same
 // file without the Book being reopened.
 func TestBookStaysUsableAfterSave(t *testing.T) {
@@ -666,36 +797,6 @@ func TestBookStaysUsableAfterSave(t *testing.T) {
 
 	if reopened.Title != "Second" {
 		t.Errorf("title on disk = %q, want Second", reopened.Title)
-	}
-}
-
-// §5.5.2 makes an empty value invalid and says no more. Writing into the first
-// empty element, rather than adding one, is ours.
-func TestEmptyElementIsWrittenInPlace(t *testing.T) {
-	b, opf := edit(t, "3.0", `<dc:description>   </dc:description><dc:description></dc:description>`, nil,
-		func(b *epub.Book) { b.Description = "New." })
-
-	if n := strings.Count(opf, "<dc:description"); n != 2 {
-		t.Errorf("description elements = %d, want the two the file had:\n%s", n, opf)
-	}
-
-	if b.Description != "New." {
-		t.Errorf("description = %q, want New.", b.Description)
-	}
-}
-
-// The read matches file-as by local name, so a write that added opf:file-as
-// beside a bare file-as would leave the stale one for the next read.
-func TestUnprefixedFileAsIsUpdatedNotDuplicated(t *testing.T) {
-	b, opf := edit(t, "2.0", `<dc:creator opf:role="aut" file-as="Stale, Name">Ann Rand</dc:creator>`, nil,
-		func(b *epub.Book) { b.Authors = []epub.Author{{Name: "Ann Rand", SortName: "Rand, Ann"}} })
-
-	if n := strings.Count(opf, "file-as="); n != 1 {
-		t.Errorf("file-as attributes = %d, want 1:\n%s", n, opf)
-	}
-
-	if len(b.Authors) != 1 || b.Authors[0].SortName != "Rand, Ann" {
-		t.Errorf("authors = %+v, want one sorting as Rand, Ann", b.Authors)
 	}
 }
 
@@ -726,193 +827,6 @@ func entry(t *testing.T, b *epub.Book, name string) string {
 	epubtest.Must(t, err)
 
 	return string(data)
-}
-
-func TestRefineSchemeNarrowing(t *testing.T) {
-	t.Run("only schemed collection-type=series is not a series", func(t *testing.T) {
-		meta := `<dc:title>T</dc:title>
-<meta property="belongs-to-collection" id="s">Schemed</meta>
-<meta refines="#s" property="collection-type" scheme="urn:example">series</meta>`
-		b, _ := edit(t, "3.0", meta, nil, func(*epub.Book) {})
-
-		if b.Series != nil {
-			t.Errorf("schemed collection-type read as series: %+v", b.Series)
-		}
-	})
-
-	t.Run("identifier-type with wrong scheme is ignored", func(t *testing.T) {
-		meta := `<dc:title>T</dc:title>
-<dc:identifier id="uid" opf:scheme="ISBN">111</dc:identifier>
-<dc:identifier id="x">other</dc:identifier>
-<meta refines="#x" property="identifier-type" scheme="urn:wrong">06</meta>`
-		p := filepath.Join(t.TempDir(), "b.epub")
-		epubtest.Write(t, p, epubtest.Bytes(epubtest.OPF("3.0", meta), nil))
-		b, err := epub.Open(p)
-		epubtest.Must(t, err)
-
-		defer b.Close()
-
-		ids := b.Identifiers()
-		if _, has := ids["doi"]; has {
-			t.Errorf("wrong scheme mapped as doi: %v", ids)
-		}
-	})
-
-	t.Run("identifier-type unschemed is used directly", func(t *testing.T) {
-		meta := `<dc:title>T</dc:title>
-<dc:identifier id="uid" opf:scheme="ISBN">111</dc:identifier>
-<dc:identifier id="x">doi-val</dc:identifier>
-<meta refines="#x" property="identifier-type">doi</meta>`
-		p := filepath.Join(t.TempDir(), "b.epub")
-		epubtest.Write(t, p, epubtest.Bytes(epubtest.OPF("3.0", meta), nil))
-		b, err := epub.Open(p)
-		epubtest.Must(t, err)
-
-		defer b.Close()
-
-		if b.Identifiers()["doi"] != "doi-val" {
-			t.Errorf("unschemed identifier-type not used: %v", b.Identifiers())
-		}
-	})
-
-	t.Run("onix scheme wins over unschemed", func(t *testing.T) {
-		meta := `<dc:title>T</dc:title>
-<dc:identifier id="uid" opf:scheme="ISBN">111</dc:identifier>
-<dc:identifier id="x">10.1000/y</dc:identifier>
-<meta refines="#x" property="identifier-type">wrong</meta>
-<meta refines="#x" property="identifier-type" scheme="onix:codelist5">06</meta>`
-		p := filepath.Join(t.TempDir(), "b.epub")
-		epubtest.Write(t, p, epubtest.Bytes(epubtest.OPF("3.0", meta), nil))
-		b, err := epub.Open(p)
-		epubtest.Must(t, err)
-
-		defer b.Close()
-
-		if b.Identifiers()["doi"] != "10.1000/y" {
-			t.Errorf("onix schemed did not win: %v", b.Identifiers())
-		}
-	})
-}
-
-func TestNamespacePrefixLookup(t *testing.T) {
-	t.Run("non-standard dc prefix is reused", func(t *testing.T) {
-		opf := strings.Replace(epubtest.OPF("3.0", `<d:title>T</d:title><d:identifier id="uid">x</d:identifier><d:language>en</d:language>`),
-			`xmlns:dc="http://purl.org/dc/elements/1.1/"`,
-			`xmlns:d="http://purl.org/dc/elements/1.1/"`, 1)
-		opf = strings.ReplaceAll(opf, "<dc:", "<d:")
-		opf = strings.ReplaceAll(opf, "</dc:", "</d:")
-		p := filepath.Join(t.TempDir(), "b.epub")
-		epubtest.Write(t, p, epubtest.Bytes(opf, nil))
-
-		b, err := epub.Open(p)
-		epubtest.Must(t, err)
-
-		b.Authors = []epub.Author{{Name: "New"}}
-		epubtest.Must(t, b.Save())
-		got, _ := b.ReadEntry(b.PackagePath())
-		b.Close()
-
-		if !strings.Contains(string(got), `<d:creator`) {
-			t.Errorf("new creator used wrong prefix:\n%s", got)
-		}
-	})
-}
-
-func TestVocabPrefixParsing(t *testing.T) {
-	t.Run("odd number of tokens in prefix", func(t *testing.T) {
-		opf := strings.Replace(epubtest.OPF("3.0", `<dc:title>T</dc:title>`),
-			`unique-identifier="uid"`,
-			`unique-identifier="uid" prefix="broken"`, 1)
-		p := filepath.Join(t.TempDir(), "b.epub")
-		epubtest.Write(t, p, epubtest.Bytes(opf, nil))
-
-		b, err := epub.Open(p)
-		epubtest.Must(t, err)
-
-		defer b.Close()
-
-		b.Title = "New"
-		if err := b.Save(); err != nil {
-			t.Fatal(err)
-		}
-	})
-
-	t.Run("bare colon in prefix", func(t *testing.T) {
-		opf := strings.Replace(epubtest.OPF("3.0", `<dc:title>T</dc:title>`),
-			`unique-identifier="uid"`,
-			`unique-identifier="uid" prefix=": http://example.com/ valid: http://example.com/v/"`, 1)
-		p := filepath.Join(t.TempDir(), "b.epub")
-		epubtest.Write(t, p, epubtest.Bytes(opf, nil))
-
-		b, err := epub.Open(p)
-		epubtest.Must(t, err)
-
-		defer b.Close()
-
-		b.Title = "New"
-		if err := b.Save(); err != nil {
-			t.Fatal(err)
-		}
-	})
-
-	t.Run("spell returns ours for unprefixed name", func(t *testing.T) {
-		_, opf := edit(t, "3.0", `<dc:identifier id="uid">x</dc:identifier><dc:title>T</dc:title>`, nil,
-			func(b *epub.Book) { b.Title = "New" })
-		if !strings.Contains(opf, `property="dcterms:modified"`) {
-			t.Errorf("dcterms:modified not written:\n%s", opf)
-		}
-	})
-
-	t.Run("spell returns ours for unknown prefix", func(t *testing.T) {
-		meta := `<dc:title>T</dc:title><meta property="custom:thing">val</meta>`
-		_, opf := edit(t, "3.0", meta, nil, func(b *epub.Book) { b.Title = "New" })
-
-		if !strings.Contains(opf, `property="custom:thing"`) {
-			t.Errorf("unknown prefix property not preserved:\n%s", opf)
-		}
-	})
-}
-
-func TestAuthorRoleSurvivors(t *testing.T) {
-	t.Run("empty-name creator is skipped", func(t *testing.T) {
-		meta := `<dc:title>T</dc:title>
-<dc:creator id="c1"> </dc:creator>
-<dc:creator id="c2">Real</dc:creator>`
-		b, _ := edit(t, "3.0", meta, nil, func(*epub.Book) {})
-
-		if len(b.Authors) != 1 || b.Authors[0].Name != "Real" {
-			t.Errorf("empty creator not skipped: %+v", b.Authors)
-		}
-	})
-
-	t.Run("EPUB2 sets opf:role=aut on write", func(t *testing.T) {
-		_, opf := edit(t, "2.0", `<dc:title>T</dc:title>`, nil, func(b *epub.Book) {
-			b.Authors = []epub.Author{{Name: "Ann"}}
-		})
-		if !strings.Contains(opf, `opf:role="aut"`) {
-			t.Errorf("EPUB2 author missing opf:role=aut:\n%s", opf)
-		}
-	})
-
-	t.Run("duplicate name in authors list places once", func(t *testing.T) {
-		_, opf := edit(t, "3.0", `<dc:title>T</dc:title>`, nil, func(b *epub.Book) {
-			b.Authors = []epub.Author{{Name: "Ann"}, {Name: "Ann"}}
-		})
-		if n := strings.Count(opf, "<dc:creator"); n != 1 {
-			t.Errorf("duplicate name created %d elements, want 1:\n%s", n, opf)
-		}
-	})
-
-	t.Run("new creator registered in byName", func(t *testing.T) {
-		meta := `<dc:title>T</dc:title><dc:creator id="c1">Ann</dc:creator>`
-		_, opf := edit(t, "3.0", meta, nil, func(b *epub.Book) {
-			b.Authors = []epub.Author{{Name: "Bob"}, {Name: "Bob"}}
-		})
-
-		if n := strings.Count(opf, ">Bob<"); n != 1 {
-			t.Errorf("Bob appears %d times, want 1:\n%s", n, opf)
-		}
-	})
 }
 
 func TestRasterCoverDetection(t *testing.T) {
@@ -958,194 +872,6 @@ func TestRasterCoverDetection(t *testing.T) {
 	}
 }
 
-func TestSeriesSurvivors(t *testing.T) {
-	t.Run("empty-named collection is not the series", func(t *testing.T) {
-		meta := `<dc:title>T</dc:title>
-<meta property="belongs-to-collection" id="e"></meta>
-<meta refines="#e" property="collection-type">series</meta>
-<meta property="belongs-to-collection" id="r">Real</meta>
-<meta refines="#r" property="collection-type">series</meta>`
-		b, _ := edit(t, "3.0", meta, nil, func(*epub.Book) {})
-
-		if b.Series == nil || b.Series.Name != "Real" {
-			t.Errorf("series %+v, want Real", b.Series)
-		}
-	})
-
-	t.Run("dropCollections removes duplicates", func(t *testing.T) {
-		meta := `<dc:title>T</dc:title>
-<meta property="belongs-to-collection" id="s1">First</meta>
-<meta refines="#s1" property="collection-type">series</meta>
-<meta property="belongs-to-collection" id="s2">Second</meta>
-<meta refines="#s2" property="collection-type">series</meta>`
-		_, opf := edit(t, "3.0", meta, nil, func(b *epub.Book) {
-			b.Series = &epub.Series{Name: "New", Index: "1"}
-		})
-
-		if strings.Contains(opf, "First") || strings.Contains(opf, "Second") {
-			t.Errorf("old collections survived:\n%s", opf)
-		}
-	})
-
-	t.Run("calibreIndex truncates three parts", func(t *testing.T) {
-		_, opf := edit(t, "2.0", `<dc:title>T</dc:title>`, nil, func(b *epub.Book) {
-			b.Series = &epub.Series{Name: "S", Index: "1.2.3"}
-		})
-		if !strings.Contains(opf, `calibre:series_index" content="1.2"`) {
-			t.Errorf("calibreIndex not truncated:\n%s", opf)
-		}
-
-		_, opf3 := edit(t, "3.0", `<dc:title>T</dc:title>`, nil, func(b *epub.Book) {
-			b.Series = &epub.Series{Name: "S", Index: "1.2.3"}
-		})
-		if !strings.Contains(opf3, ">1.2.3<") {
-			t.Errorf("EPUB3 group-position truncated:\n%s", opf3)
-		}
-	})
-
-	t.Run("clearing series removes calibre idx too", func(t *testing.T) {
-		_, opf := edit(t, "2.0", `<dc:title>T</dc:title>
-<meta name="calibre:series" content="Old"/>
-<meta name="calibre:series_index" content="5"/>`, nil, func(b *epub.Book) {
-			b.Series = nil
-		})
-		if strings.Contains(opf, "calibre:series") {
-			t.Errorf("calibre metas survived clear:\n%s", opf)
-		}
-	})
-}
-
-func TestSubjectDedup(t *testing.T) {
-	t.Run("repeated subject in list", func(t *testing.T) {
-		_, opf := edit(t, "3.0", `<dc:title>T</dc:title>`, nil, func(b *epub.Book) {
-			b.Subjects = []string{"Alpha", "Alpha", "Beta"}
-		})
-		if n := strings.Count(opf, ">Alpha<"); n != 1 {
-			t.Errorf("Alpha appears %d times, want 1:\n%s", n, opf)
-		}
-	})
-
-	t.Run("existing subject reused not duplicated", func(t *testing.T) {
-		meta := `<dc:title>T</dc:title><dc:subject>Keep</dc:subject>`
-		_, opf := edit(t, "3.0", meta, nil, func(b *epub.Book) {
-			b.Subjects = []string{"Keep", "New", "Keep"}
-		})
-
-		if n := strings.Count(opf, ">Keep<"); n != 1 {
-			t.Errorf("Keep appears %d times, want 1:\n%s", n, opf)
-		}
-	})
-}
-
-func TestNCXAuthorPlacement(t *testing.T) {
-	ncxTpl := func(docAuthors string) map[string]string {
-		return map[string]string{"OEBPS/toc.ncx": `<ncx xmlns="http://www.daisy.org/z3986/2005/ncx/" version="2005-1"><head/><docTitle><text>old</text></docTitle>` +
-			docAuthors + `<navMap><navPoint id="p1"><navLabel><text>Ch</text></navLabel><content src="a.xhtml"/></navPoint></navMap></ncx>`}
-	}
-
-	t.Run("1 author grows to 3", func(t *testing.T) {
-		p := filepath.Join(t.TempDir(), "b.epub")
-		epubtest.Write(t, p, epubtest.Bytes(epubtest.Simple("T", "Old"),
-			ncxTpl(`<docAuthor><text>Old</text></docAuthor>`)))
-
-		b, err := epub.Open(p)
-		epubtest.Must(t, err)
-
-		b.Authors = []epub.Author{{Name: "A"}, {Name: "B"}, {Name: "C"}}
-		epubtest.Must(t, b.Save())
-		got, _ := b.ReadEntry("OEBPS/toc.ncx")
-		b.Close()
-
-		s := string(got)
-		for _, want := range []string{"<text>A</text>", "<text>B</text>", "<text>C</text>"} {
-			if !strings.Contains(s, want) {
-				t.Errorf("missing %q:\n%s", want, s)
-			}
-		}
-
-		if !strings.Contains(s, `id="p1"`) {
-			t.Errorf("navMap lost:\n%s", s)
-		}
-
-		last := strings.LastIndex(s, "</docAuthor>")
-		nav := strings.Index(s, "<navMap")
-
-		if last > nav {
-			t.Errorf("docAuthor after navMap:\n%s", s)
-		}
-	})
-
-	t.Run("3 authors shrink to 1", func(t *testing.T) {
-		p := filepath.Join(t.TempDir(), "b.epub")
-		epubtest.Write(t, p, epubtest.Bytes(epubtest.Simple("T", "A", "B", "C"),
-			ncxTpl(`<docAuthor><text>A</text></docAuthor><docAuthor><text>B</text></docAuthor><docAuthor><text>C</text></docAuthor>`)))
-
-		b, err := epub.Open(p)
-		epubtest.Must(t, err)
-
-		b.Authors = []epub.Author{{Name: "Only"}}
-		epubtest.Must(t, b.Save())
-		got, _ := b.ReadEntry("OEBPS/toc.ncx")
-		b.Close()
-
-		s := string(got)
-		if !strings.Contains(s, "<text>Only</text>") {
-			t.Errorf("new name missing:\n%s", s)
-		}
-
-		if strings.Contains(s, ">B<") || strings.Contains(s, ">C<") {
-			t.Errorf("old authors survived:\n%s", s)
-		}
-	})
-
-	t.Run("no docAuthor elements means no change", func(t *testing.T) {
-		p := filepath.Join(t.TempDir(), "b.epub")
-		epubtest.Write(t, p, epubtest.Bytes(epubtest.Simple("T"),
-			ncxTpl(``)))
-
-		b, err := epub.Open(p)
-		epubtest.Must(t, err)
-
-		b.Authors = []epub.Author{{Name: "X"}}
-		epubtest.Must(t, b.Save())
-		got, _ := b.ReadEntry("OEBPS/toc.ncx")
-		b.Close()
-
-		if strings.Contains(string(got), "docAuthor") {
-			t.Errorf("docAuthor created when none existed:\n%s", got)
-		}
-	})
-}
-
-func TestRefitCoverPageGuards(t *testing.T) {
-	enc := func(uri string) string {
-		return `<encryption xmlns="urn:oasis:names:tc:opendocument:xmlns:container" xmlns:enc="http://www.w3.org/2001/04/xmlenc#"><enc:EncryptedData><enc:EncryptionMethod Algorithm="http://www.w3.org/2001/04/xmlenc#aes256-cbc"/><enc:CipherData><enc:CipherReference URI="` + uri + `"/></enc:CipherData></enc:EncryptedData></encryption>`
-	}
-
-	t.Run("encrypted cover page is skipped", func(t *testing.T) {
-		base := epubtest.OPF("3.0", `<dc:identifier id="uid">x</dc:identifier><dc:title>T</dc:title>`)
-		base = strings.Replace(base, "</package>", `<guide><reference type="cover" href="cover.xhtml"/></guide></package>`, 1)
-
-		p := filepath.Join(t.TempDir(), "b.epub")
-		epubtest.Write(t, p, epubtest.Bytes(base, map[string]string{
-			"META-INF/encryption.xml": enc("OEBPS/cover.xhtml"),
-			"OEBPS/cover.xhtml":       `<html xmlns="http://www.w3.org/1999/xhtml"><body><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 4 4"><image width="4" height="4" href="cover.png"/></svg></body></html>`,
-		}))
-
-		b, err := epub.Open(p)
-		epubtest.Must(t, err)
-
-		epubtest.Must(t, b.SetCover(epubtest.PNG(10, 8)))
-		epubtest.Must(t, b.Save())
-		got, _ := b.ReadEntry("OEBPS/cover.xhtml")
-		b.Close()
-
-		if strings.Contains(string(got), `viewBox="0 0 10 8"`) {
-			t.Error("encrypted cover page was refitted")
-		}
-	})
-}
-
 func TestSyncNCXOnlyOnRelevantFields(t *testing.T) {
 	p := filepath.Join(t.TempDir(), "b.epub")
 	epubtest.Write(t, p, epubtest.Bytes(epubtest.Simple("T", "A"), nil))
@@ -1161,320 +887,6 @@ func TestSyncNCXOnlyOnRelevantFields(t *testing.T) {
 
 	if !bytes.Equal(before, after) {
 		t.Error("NCX touched by publisher-only edit")
-	}
-}
-
-func TestEnsureIDMinting(t *testing.T) {
-	// The existing collection has an empty name, so collection() doesn't find it
-	// as the series. A new one is created with a minted id, which collides with
-	// the existing "ebookfs-series".
-	meta := `<dc:title>T</dc:title>
-<meta property="belongs-to-collection" id="ebookfs-series"></meta>
-<meta refines="#ebookfs-series" property="collection-type">series</meta>`
-
-	_, opf := edit(t, "3.0", meta, nil, func(b *epub.Book) {
-		b.Series = &epub.Series{Name: "New", Index: "1"}
-	})
-	if !strings.Contains(opf, `id="ebookfs-series-2"`) {
-		t.Errorf("minted id not unique:\n%s", opf)
-	}
-}
-
-func TestWriteV3WriteCalibre(t *testing.T) {
-	t.Run("v2 with existing collection writes to it", func(t *testing.T) {
-		meta := `<dc:title>T</dc:title>
-<meta property="belongs-to-collection" id="s">Existing</meta>
-<meta refines="#s" property="collection-type">series</meta>`
-		_, opf := edit(t, "2.0", meta, nil, func(b *epub.Book) {
-			b.Series = &epub.Series{Name: "Updated", Index: "3"}
-		})
-
-		if !strings.Contains(opf, ">Updated<") {
-			t.Errorf("writeV3(present) did not write to v2 collection:\n%s", opf)
-		}
-	})
-
-	t.Run("v3 with existing calibre writes to it", func(t *testing.T) {
-		_, opf := edit(t, "3.0", `<dc:title>T</dc:title>
-<meta name="calibre:series" content="Calibre"/>
-<meta name="calibre:series_index" content="1"/>`, nil, func(b *epub.Book) {
-			b.Series = &epub.Series{Name: "New", Index: "2"}
-		})
-		if !strings.Contains(opf, `calibre:series" content="New"`) {
-			t.Errorf("writeCalibre(present) did not update v3 calibre meta:\n%s", opf)
-		}
-	})
-}
-
-func TestContributorPeopleGrouping(t *testing.T) {
-	_, opf := edit(t, "3.0", `<dc:title>T</dc:title>`, nil, func(b *epub.Book) {
-		b.Contributors = []epub.Contributor{
-			{Name: "Ann", Role: "aut"},
-			{Name: "Ann", Role: "ill"},
-		}
-	})
-	if n := strings.Count(opf, ">Ann<"); n != 1 {
-		t.Errorf("Ann got %d elements, want 1:\n%s", n, opf)
-	}
-
-	if !strings.Contains(opf, ">aut<") || !strings.Contains(opf, ">ill<") {
-		t.Errorf("roles lost:\n%s", opf)
-	}
-}
-
-func TestContributorExactMatch(t *testing.T) {
-	meta := `<dc:title>T</dc:title>
-<dc:contributor id="c1" opf:role="edt">Ed</dc:contributor>
-<dc:contributor id="c2" opf:role="trl">Ed</dc:contributor>`
-
-	b, _ := edit(t, "2.0", meta, nil, func(b *epub.Book) {
-		b.Contributors = []epub.Contributor{{Name: "Ed", Role: "trl"}, {Name: "Ed", Role: "edt"}}
-	})
-	if len(b.Contributors) != 2 || b.Contributors[0].Role != "trl" || b.Contributors[1].Role != "edt" {
-		t.Errorf("contributors reordered: %+v", b.Contributors)
-	}
-}
-
-func TestContributorRoleRead(t *testing.T) {
-	meta := `<dc:title>T</dc:title><dc:contributor opf:role="ill">Someone</dc:contributor>`
-	b, _ := edit(t, "2.0", meta, nil, func(*epub.Book) {})
-
-	if len(b.Contributors) != 1 || b.Contributors[0].Role != "ill" {
-		t.Errorf("contributor role not read: %+v", b.Contributors)
-	}
-}
-
-func TestSetCoverNoCoverPath(t *testing.T) {
-	opf := `<?xml version="1.0" encoding="UTF-8"?>
-<package xmlns="http://www.idpf.org/2007/opf" version="3.0" unique-identifier="uid">
-<metadata xmlns:dc="http://purl.org/dc/elements/1.1/"><dc:identifier id="uid">x</dc:identifier><dc:title>T</dc:title></metadata>
-<manifest><item id="page" href="p.xhtml" media-type="application/xhtml+xml"/></manifest>
-<spine><itemref idref="page"/></spine>
-</package>`
-	p := filepath.Join(t.TempDir(), "b.epub")
-	epubtest.Write(t, p, epubtest.Bytes(opf, map[string]string{"OEBPS/p.xhtml": `<html xmlns="http://www.w3.org/1999/xhtml"><body/></html>`}))
-
-	b, err := epub.Open(p)
-	epubtest.Must(t, err)
-
-	defer b.Close()
-
-	if err := b.SetCover(epubtest.PNG(2, 2)); !errors.Is(err, epub.ErrNoCover) {
-		t.Errorf("SetCover on coverless epub: %v", err)
-	}
-}
-
-func TestSetCoverUnreplaceableFormat(t *testing.T) {
-	opf := strings.Replace(epubtest.OPF("3.0", `<dc:identifier id="uid">x</dc:identifier><dc:title>T</dc:title>`),
-		`href="cover.png" media-type="image/png"`,
-		`href="cover.gif" media-type="image/gif"`, 1)
-
-	p := filepath.Join(t.TempDir(), "b.epub")
-	epubtest.Write(t, p, epubtest.Bytes(opf, map[string]string{"OEBPS/cover.gif": "gifdata"}))
-
-	b, err := epub.Open(p)
-	epubtest.Must(t, err)
-
-	defer b.Close()
-
-	if err := b.SetCover(epubtest.PNG(2, 2)); err == nil || !strings.Contains(err.Error(), "not replaceable") {
-		t.Errorf("SetCover on gif cover: %v", err)
-	}
-}
-
-func TestNCXInsertionOrder(t *testing.T) {
-	ncxBody := `<ncx xmlns="http://www.daisy.org/z3986/2005/ncx/" version="2005-1">
-<head/><docTitle><text>T</text></docTitle><docAuthor><text>1</text></docAuthor>
-<docAuthor><text>2</text></docAuthor><navMap>
-<navPoint id="x"><navLabel><text>Keep</text></navLabel><content src="a.xhtml"/></navPoint>
-</navMap></ncx>`
-
-	p := filepath.Join(t.TempDir(), "b.epub")
-	epbuf := epubtest.Bytes(epubtest.OPF("3.0", `<dc:identifier id="uid">x</dc:identifier><dc:title>T</dc:title>
-<dc:creator>Orig</dc:creator>`), map[string]string{"OEBPS/toc.ncx": ncxBody})
-	epubtest.Write(t, p, epbuf)
-
-	b, err := epub.Open(p)
-	epubtest.Must(t, err)
-
-	b.Authors = []epub.Author{{Name: "A"}, {Name: "B"}, {Name: "C"}, {Name: "D"}}
-	epubtest.Must(t, b.Save())
-	got, _ := b.ReadEntry("OEBPS/toc.ncx")
-	b.Close()
-
-	s := string(got)
-	if !strings.Contains(s, `id="x"`) {
-		t.Errorf("navPoint lost:\n%s", s)
-	}
-
-	ci := strings.Index(s, "<text>C</text>")
-	navi := strings.Index(s, "<navMap")
-
-	if ci > navi {
-		t.Errorf("docAuthor C after navMap:\n%s", s)
-	}
-
-	if n := strings.Count(s, "<docAuthor>"); n != 4 {
-		t.Errorf("docAuthor count %d, want 4:\n%s", n, s)
-	}
-}
-
-func TestMetadataPrimaryFallback(t *testing.T) {
-	meta := `<dc:title></dc:title><dc:title></dc:title>`
-	b, _ := edit(t, "3.0", meta, nil, func(*epub.Book) {})
-
-	if b.Title != "" {
-		t.Fatalf("title %q", b.Title)
-	}
-
-	b2, opf := edit(t, "3.0", meta, nil, func(b *epub.Book) { b.Title = "Set" })
-	if b2.Title != "Set" {
-		t.Errorf("primary fallback failed: %q", b2.Title)
-	}
-
-	if n := strings.Count(opf, "<dc:title"); n != 1 {
-		t.Errorf("old empty titles not removed: %d elements:\n%s", n, opf)
-	}
-}
-
-func TestEPUB3VersionPadding(t *testing.T) {
-	opf := strings.Replace(epubtest.OPF("3.0", `<dc:identifier id="uid">x</dc:identifier><dc:title>T</dc:title>`),
-		`version="3.0"`, `version="  3.0  "`, 1)
-	p := filepath.Join(t.TempDir(), "b.epub")
-	epubtest.Write(t, p, epubtest.Bytes(opf, nil))
-
-	b, err := epub.Open(p)
-	epubtest.Must(t, err)
-
-	defer b.Close()
-
-	b.Series = &epub.Series{Name: "S", Index: "1"}
-	epubtest.Must(t, b.Save())
-	got, _ := b.ReadEntry(b.PackagePath())
-	if !strings.Contains(string(got), "belongs-to-collection") {
-		t.Errorf("padded 3.0 treated as v2:\n%s", got)
-	}
-}
-
-func TestPubdateEmptySkipped(t *testing.T) {
-	meta := `<dc:title>T</dc:title><dc:date opf:event="publication"></dc:date><dc:date>2020</dc:date>`
-	p := filepath.Join(t.TempDir(), "b.epub")
-	epubtest.Write(t, p, epubtest.Bytes(epubtest.OPF("2.0", meta), nil))
-	b, err := epub.Open(p)
-	epubtest.Must(t, err)
-
-	defer b.Close()
-
-	if b.Pubdate() != "2020" {
-		t.Errorf("pubdate %q, want 2020", b.Pubdate())
-	}
-}
-
-func TestRefineSetValues(t *testing.T) {
-	meta := `<dc:title>T</dc:title>
-<dc:contributor id="c1">Ed</dc:contributor>
-<meta refines="#c1" property="role" scheme="marc:relators">edt</meta>
-<meta refines="#c1" property="role" scheme="marc:relators">trl</meta>
-<meta refines="#c1" property="role" scheme="marc:relators">ill</meta>`
-
-	b, opf := edit(t, "3.0", meta, nil, func(b *epub.Book) {
-		b.Contributors = []epub.Contributor{{Name: "Ed", Role: "aut"}}
-	})
-
-	if n := strings.Count(opf, `property="role"`); n != 1 {
-		t.Errorf("role refinements: %d, want 1:\n%s", n, opf)
-	}
-
-	if !strings.Contains(opf, ">aut<") {
-		t.Errorf("new role not written:\n%s", opf)
-	}
-
-	if len(b.Contributors) != 1 || b.Contributors[0].Role != "aut" {
-		t.Errorf("contributors %+v", b.Contributors)
-	}
-}
-
-func TestMetadataNamedThroughXWrapper(t *testing.T) {
-	meta := `<dc-metadata xmlns:dc="http://purl.org/dc/elements/1.1/">
-<dc:title>T</dc:title></dc-metadata>
-<x-metadata>
-<meta name="calibre:series" content="Old"/>
-<meta name="calibre:series_index" content="9"/>
-</x-metadata>`
-
-	_, opf := edit(t, "2.0", meta, nil, func(b *epub.Book) {
-		b.Series = &epub.Series{Name: "New", Index: "1"}
-	})
-	if !strings.Contains(opf, `content="New"`) {
-		t.Errorf("series not written in x-metadata:\n%s", opf)
-	}
-
-	xIdx := strings.Index(opf, "<x-metadata")
-	contentIdx := strings.Index(opf, `content="New"`)
-
-	if contentIdx < xIdx {
-		t.Errorf("series meta not inside x-metadata:\n%s", opf)
-	}
-}
-
-func TestDropSegments(t *testing.T) {
-	meta := `<dc:title id="t1">Main</dc:title>
-<meta refines="#t1" property="title-type">main</meta>
-<dc:title id="t2">Sub</dc:title>
-<meta refines="#t2" property="title-type">subtitle</meta>
-<dc:title id="t3">Another</dc:title>`
-
-	_, opf := edit(t, "3.0", meta, nil, func(b *epub.Book) { b.Title = "Only" })
-	if n := strings.Count(opf, "<dc:title"); n != 1 {
-		t.Errorf("title segments not dropped: %d:\n%s", n, opf)
-	}
-
-	if strings.Contains(opf, "#t2") || strings.Contains(opf, "#t3") {
-		t.Errorf("orphan refinements survived:\n%s", opf)
-	}
-}
-
-func TestPutClearsSlot(t *testing.T) {
-	p := filepath.Join(t.TempDir(), "b.epub")
-	epubtest.Write(t, p, epubtest.Bytes(epubtest.OPF("3.0", `<dc:identifier id="uid">x</dc:identifier><dc:title id="t">T</dc:title>
-<meta refines="#t" property="file-as">T, The</meta>`), nil))
-
-	b, err := epub.Open(p)
-	epubtest.Must(t, err)
-
-	b.SortTitle = ""
-	epubtest.Must(t, b.Save())
-	got, _ := b.ReadEntry(b.PackagePath())
-	b.Close()
-
-	if strings.Contains(string(got), "file-as") {
-		t.Errorf("file-as survived clear:\n%s", got)
-	}
-}
-
-func TestOPFAttrBareMatch(t *testing.T) {
-	meta := `<dc:title>T</dc:title><dc:creator opf:file-as="Old, Name" opf:role="aut">Ann</dc:creator>`
-	_, opf := edit(t, "2.0", meta, nil, func(b *epub.Book) {
-		b.Authors = []epub.Author{{Name: "Ann", SortName: "New, Name"}}
-	})
-
-	if !strings.Contains(opf, `opf:file-as="New, Name"`) {
-		t.Errorf("opf:file-as not updated in place:\n%s", opf)
-	}
-
-	if n := strings.Count(opf, "file-as"); n != 1 {
-		t.Errorf("duplicate file-as attrs: %d:\n%s", n, opf)
-	}
-}
-
-func TestOPFAttrClear(t *testing.T) {
-	meta := `<dc:title>T</dc:title><dc:contributor opf:role="edt">Ed</dc:contributor>`
-	_, opf := edit(t, "3.0", meta, nil, func(b *epub.Book) {
-		b.Contributors = []epub.Contributor{{Name: "Ed", Role: "aut"}, {Name: "Ed", Role: "ill"}}
-	})
-
-	if strings.Contains(opf, `opf:role="edt"`) {
-		t.Errorf("opf:role not cleared for multi-role:\n%s", opf)
 	}
 }
 
@@ -1503,131 +915,336 @@ func TestElementRemoveUnbinds(t *testing.T) {
 	}
 }
 
-func TestSameDistinguishesElements(t *testing.T) {
-	meta := `<dc:title>T</dc:title><dc:subject>Keep</dc:subject><dc:subject>Drop</dc:subject>`
-	_, opf := edit(t, "3.0", meta, nil, func(b *epub.Book) {
-		b.Subjects = []string{"Keep"}
-	})
+func TestReads(t *testing.T) {
+	contributors := func(b *epub.Book) any { return b.Contributors }
+	doi := func(b *epub.Book) any { return b.Identifiers()["doi"] }
 
-	if !strings.Contains(opf, ">Keep<") {
-		t.Error("Keep removed (Same too permissive)")
-	}
+	for _, tc := range []struct {
+		name, version, meta string
+		got                 func(*epub.Book) any
+		want                any
+	}{
+		{"opf:role", "2.0", `<dc:contributor opf:role="ill">Someone</dc:contributor>`, contributors, []epub.Contributor{{Name: "Someone", Role: "ill"}}},
+		{"a repeated role once", "3.0", `<dc:contributor id="c1">Ed</dc:contributor>
+<meta refines="#c1" property="role" scheme="marc:relators">edt</meta>
+<meta refines="#c1" property="role" scheme="marc:relators">edt</meta>`, contributors, []epub.Contributor{{Name: "Ed", Role: "edt"}}},
+		{"calibre series without an index", "2.0", `<meta name="calibre:series" content="One"/>`, func(b *epub.Book) any { return b.Series.Name }, "One"},
+		{"a blank creator skipped", "3.0", `<dc:creator id="c1"> </dc:creator><dc:creator id="c2">Real</dc:creator>`, func(b *epub.Book) any { return b.Authors }, []epub.Author{{Name: "Real"}}},
+		{"an unnamed collection is no series", "3.0", `<meta property="belongs-to-collection" id="e"></meta>
+<meta refines="#e" property="collection-type">series</meta>
+<meta property="belongs-to-collection" id="r">Real</meta>
+<meta refines="#r" property="collection-type">series</meta>`, func(b *epub.Book) any { return b.Series.Name }, "Real"},
+		{"a schemed collection-type is no series", "3.0", `<meta property="belongs-to-collection" id="s">Schemed</meta>
+<meta refines="#s" property="collection-type" scheme="urn:example">series</meta>`, func(b *epub.Book) any { return b.Series }, (*epub.Series)(nil)},
+		{"identifier-type under another scheme ignored", "3.0", `<dc:identifier id="x">other</dc:identifier>
+<meta refines="#x" property="identifier-type" scheme="urn:wrong">06</meta>`, doi, ""},
+		{"identifier-type without a scheme", "3.0", `<dc:identifier id="x">doi-val</dc:identifier>
+<meta refines="#x" property="identifier-type">doi</meta>`, doi, "doi-val"},
+		{"onix identifier-type over an unschemed one", "3.0", `<dc:identifier id="x">10.1000/y</dc:identifier>
+<meta refines="#x" property="identifier-type">wrong</meta>
+<meta refines="#x" property="identifier-type" scheme="onix:codelist5">06</meta>`, doi, "10.1000/y"},
+		{"only empty titles", "3.0", `<dc:title></dc:title><dc:title></dc:title>`, func(b *epub.Book) any { return b.Title }, ""},
+		{"an empty publication date skipped", "2.0", `<dc:date opf:event="publication"></dc:date><dc:date>2020</dc:date>`, func(b *epub.Book) any { return b.Pubdate() }, "2020"},
+	} {
+		p := filepath.Join(t.TempDir(), "b.epub")
+		epubtest.Write(t, p, epubtest.Bytes(epubtest.OPF(tc.version, tc.meta), nil))
 
-	if strings.Contains(opf, ">Drop<") {
-		t.Errorf("Drop survived:\n%s", opf)
+		b, err := epub.Open(p)
+		epubtest.Must(t, err)
+
+		if got := tc.got(b); !reflect.DeepEqual(got, tc.want) {
+			t.Errorf("%s: %#v, want %#v", tc.name, got, tc.want)
+		}
+
+		b.Close()
 	}
 }
 
-func TestDropCollectionsNil(t *testing.T) {
-	meta := `<dc:title>T</dc:title>
+// Each row edits a file, checks the package document it saves, and checks
+// that the reopened book reads back what was set. A pattern in has or lacks
+// is a regular expression.
+func TestEdits(t *testing.T) {
+	series := func(name, index string) func(*epub.Book) {
+		return func(b *epub.Book) { b.Series = &epub.Series{Name: name, Index: index} }
+	}
+	contributors := func(cs ...epub.Contributor) func(*epub.Book) {
+		return func(b *epub.Book) { b.Contributors = cs }
+	}
+	withPackage := func(attr string) map[string]string {
+		return map[string]string{"OEBPS/content.opf": strings.Replace(epubtest.OPF("3.0", "<dc:title>T</dc:title>"), `unique-identifier="uid"`, `unique-identifier="uid" `+attr, 1)}
+	}
+	unbound := strings.Replace(epubtest.OPF("3.0", ""), ` xmlns:dc="http://purl.org/dc/elements/1.1/"`, "", 1)
+	dPrefix := strings.NewReplacer(`xmlns:dc=`, `xmlns:d=`, "<dc:", "<d:", "</dc:", "</d:").Replace(epubtest.OPF("3.0", `<dc:title>T</dc:title><dc:identifier id="uid">x</dc:identifier>`))
+	keepFirst := func(m *epub.Metadata) { m.Authors = m.Authors[:1] }
+	retitle := func(b *epub.Book) { b.Title = "New" }
+	paddedVersion := strings.Replace(epubtest.OPF("3.0", "<dc:title>T</dc:title>"), `version="3.0"`, `version="  3.0  "`, 1)
+
+	for _, tc := range []struct {
+		name, version, meta string
+		extra               map[string]string
+		change              func(*epub.Book)
+		has, lacks          []string
+		count               map[string]int
+		// reread adjusts what the reopened book should hold, for a write that
+		// drops a repeat.
+		reread func(*epub.Metadata)
+	}{
+		{
+			name: "a minted id skips a taken one", version: "3.0",
+			meta: `<dc:title>T</dc:title>
+<meta property="belongs-to-collection" id="ebookfs-series"></meta>
+<meta refines="#ebookfs-series" property="collection-type">series</meta>`,
+			change: series("New", "1"), has: []string{`id="ebookfs-series-2"`},
+		},
+		{
+			name: "series into a collection in a 2.0 file", version: "2.0",
+			meta: `<dc:title>T</dc:title>
+<meta property="belongs-to-collection" id="s">Existing</meta>
+<meta refines="#s" property="collection-type">series</meta>`,
+			change: series("Updated", "3"), has: []string{">Updated<"},
+		},
+		{
+			name: "series into calibre meta in a 3.0 file", version: "3.0",
+			meta:   `<dc:title>T</dc:title><meta name="calibre:series" content="Calibre"/><meta name="calibre:series_index" content="1"/>`,
+			change: series("New", "2"), has: []string{`calibre:series" content="New"`},
+		},
+		{
+			name: "series inside x-metadata", version: "2.0",
+			meta: `<dc-metadata xmlns:dc="http://purl.org/dc/elements/1.1/"><dc:title>T</dc:title></dc-metadata>
+<x-metadata><meta name="calibre:series" content="Old"/><meta name="calibre:series_index" content="9"/></x-metadata>`,
+			change: series("New", "1"), has: []string{`(?s)<x-metadata.*content="New"`},
+		},
+		{
+			name: "a padded 3.0 is EPUB 3", version: "3.0", extra: map[string]string{"OEBPS/content.opf": paddedVersion},
+			change: series("S", "1"), has: []string{"belongs-to-collection"},
+		},
+		{
+			name: "clearing the series drops every collection", version: "3.0",
+			meta: `<dc:title>T</dc:title>
 <meta property="belongs-to-collection" id="s1">A</meta>
 <meta refines="#s1" property="collection-type">series</meta>
 <meta property="belongs-to-collection" id="s2">B</meta>
-<meta refines="#s2" property="collection-type">series</meta>`
-
-	_, opf := edit(t, "3.0", meta, nil, func(b *epub.Book) {
-		b.Series = nil
-	})
-	if strings.Contains(opf, "belongs-to-collection") {
-		t.Errorf("series collections survived nil-keep clear:\n%s", opf)
-	}
-}
-
-func TestNamedExistsSingle(t *testing.T) {
-	meta := `<dc:title>T</dc:title><meta name="calibre:series" content="One"/>`
-	b, _ := edit(t, "2.0", meta, nil, func(*epub.Book) {})
-
-	if b.Series == nil || b.Series.Name != "One" {
-		t.Errorf("single calibre:series not read: %+v", b.Series)
-	}
-}
-
-func TestRefineExistsSingle(t *testing.T) {
-	meta := `<dc:title id="t">T</dc:title>
-<meta refines="#t" property="file-as">T, The</meta>`
-	_, opf := edit(t, "3.0", meta, nil, func(b *epub.Book) {
-		b.SortTitle = "Updated"
-	})
-
-	if !strings.Contains(opf, ">Updated<") {
-		t.Errorf("file-as not updated (Refine.Exists too strict?):\n%s", opf)
-	}
-}
-
-func TestContributorEPUB2Distinct(t *testing.T) {
-	b, opf := edit(t, "2.0", `<dc:title>T</dc:title>`, nil, func(b *epub.Book) {
-		b.Contributors = []epub.Contributor{
-			{Name: "A", Role: "aut"},
-			{Name: "A", Role: "ill"},
-			{Name: "B", Role: "aut"},
-		}
-	})
-	if n := strings.Count(opf, "<dc:contributor"); n != 3 {
-		t.Errorf("EPUB2 contributors: %d elements, want 3:\n%s", n, opf)
-	}
-
-	if len(b.Contributors) != 3 {
-		t.Errorf("reread %+v", b.Contributors)
-	}
-}
-
-func TestContributorRoleDedup(t *testing.T) {
-	meta := `<dc:title>T</dc:title>
-<dc:contributor id="c1">Ed</dc:contributor>
+<meta refines="#s2" property="collection-type">series</meta>`,
+			change: func(b *epub.Book) { b.Series = nil }, lacks: []string{"belongs-to-collection"},
+		},
+		{
+			name: "one element per person", version: "3.0", meta: `<dc:title>T</dc:title>`,
+			change: contributors(epub.Contributor{Name: "Ann", Role: "aut"}, epub.Contributor{Name: "Ann", Role: "ill"}),
+			has:    []string{">aut<", ">ill<"}, count: map[string]int{">Ann<": 1},
+		},
+		{
+			name: "EPUB 2 has one element per role", version: "2.0", meta: `<dc:title>T</dc:title>`,
+			change: contributors(epub.Contributor{Name: "A", Role: "aut"}, epub.Contributor{Name: "A", Role: "ill"}, epub.Contributor{Name: "B", Role: "aut"}),
+			count:  map[string]int{"<dc:contributor": 3},
+		},
+		{
+			name: "swapped roles keep their order", version: "2.0",
+			meta:   `<dc:title>T</dc:title><dc:contributor id="c1" opf:role="edt">Ed</dc:contributor><dc:contributor id="c2" opf:role="trl">Ed</dc:contributor>`,
+			change: contributors(epub.Contributor{Name: "Ed", Role: "trl"}, epub.Contributor{Name: "Ed", Role: "edt"}),
+		},
+		{
+			name: "role refinements replaced", version: "3.0",
+			meta: `<dc:title>T</dc:title><dc:contributor id="c1">Ed</dc:contributor>
 <meta refines="#c1" property="role" scheme="marc:relators">edt</meta>
-<meta refines="#c1" property="role" scheme="marc:relators">edt</meta>`
+<meta refines="#c1" property="role" scheme="marc:relators">trl</meta>
+<meta refines="#c1" property="role" scheme="marc:relators">ill</meta>`,
+			change: contributors(epub.Contributor{Name: "Ed", Role: "aut"}),
+			has:    []string{">aut<"}, count: map[string]int{`property="role"`: 1},
+		},
+		{
+			name: "opf:role cleared for a role list", version: "3.0",
+			meta:   `<dc:title>T</dc:title><dc:contributor opf:role="edt">Ed</dc:contributor>`,
+			change: contributors(epub.Contributor{Name: "Ed", Role: "aut"}, epub.Contributor{Name: "Ed", Role: "ill"}),
+			lacks:  []string{`opf:role="edt"`},
+		},
+		{
+			name: "opf:file-as updated in place", version: "2.0",
+			meta:   `<dc:title>T</dc:title><dc:creator opf:file-as="Old, Name" opf:role="aut">Ann</dc:creator>`,
+			change: func(b *epub.Book) { b.Authors = []epub.Author{{Name: "Ann", SortName: "New, Name"}} },
+			has:    []string{`opf:file-as="New, Name"`}, count: map[string]int{"file-as": 1},
+		},
+		{
+			// The read matches file-as by local name, so an opf:file-as added
+			// beside a bare one would leave the stale one for the next read.
+			name: "bare file-as updated in place", version: "2.0",
+			meta:   `<dc:creator opf:role="aut" file-as="Stale, Name">Ann Rand</dc:creator>`,
+			change: func(b *epub.Book) { b.Authors = []epub.Author{{Name: "Ann Rand", SortName: "Rand, Ann"}} },
+			count:  map[string]int{"file-as=": 1},
+		},
+		{
+			name: "file-as refinement updated", version: "3.0",
+			meta:   `<dc:title id="t">T</dc:title><meta refines="#t" property="file-as">T, The</meta>`,
+			change: func(b *epub.Book) { b.SortTitle = "Updated" }, has: []string{">Updated<"},
+		},
+		{
+			name: "file-as refinement removed", version: "3.0",
+			meta:   `<dc:title id="t">T</dc:title><meta refines="#t" property="file-as">T, The</meta>`,
+			change: func(b *epub.Book) { b.SortTitle = "" }, lacks: []string{"file-as"},
+		},
+		{
+			name: "title segments and their refinements dropped", version: "3.0",
+			meta: `<dc:title id="t1">Main</dc:title><meta refines="#t1" property="title-type">main</meta>
+<dc:title id="t2">Sub</dc:title><meta refines="#t2" property="title-type">subtitle</meta>
+<dc:title id="t3">Another</dc:title>`,
+			change: func(b *epub.Book) { b.Title = "Only" },
+			lacks:  []string{"#t2", "#t3"}, count: map[string]int{"<dc:title": 1},
+		},
+		{
+			name: "empty titles replaced by one", version: "3.0", meta: `<dc:title></dc:title><dc:title></dc:title>`,
+			change: func(b *epub.Book) { b.Title = "Set" }, count: map[string]int{"<dc:title": 1},
+		},
+		{
+			// §5.5.2 makes an empty value invalid and says no more. Writing
+			// into the first empty element, rather than adding one, is ours.
+			name: "empty element written in place", version: "3.0",
+			meta:   `<dc:description>   </dc:description><dc:description></dc:description>`,
+			change: func(b *epub.Book) { b.Description = "New." }, count: map[string]int{"<dc:description": 2},
+		},
+		{
+			name: "a prefix other than dc reused", version: "3.0", extra: map[string]string{"OEBPS/content.opf": dPrefix},
+			change: func(b *epub.Book) { b.Authors = []epub.Author{{Name: "New"}} }, has: []string{"<d:creator"},
+		},
+		{
+			name: "dc bound on package", version: "3.0",
+			extra:  map[string]string{"OEBPS/content.opf": strings.Replace(unbound, `unique-identifier="uid"`, `unique-identifier="uid" xmlns:dcx="http://purl.org/dc/elements/1.1/"`, 1)},
+			change: retitle, has: []string{"<dcx:title>New</dcx:title>"},
+		},
+		{
+			name: "dc bound nowhere", version: "3.0", extra: map[string]string{"OEBPS/content.opf": unbound},
+			change: retitle, has: []string{"<dc:title>New</dc:title>"},
+		},
+		{name: "a prefix attribute with an odd token count", version: "3.0", extra: withPackage(`prefix="broken"`), change: retitle},
+		{name: "a prefix attribute with a bare colon", version: "3.0", extra: withPackage(`prefix=": http://example.com/ valid: http://example.com/v/"`), change: retitle},
+		{name: "dcterms:modified", version: "3.0", meta: `<dc:title>T</dc:title>`, change: retitle, has: []string{`property="dcterms:modified"`}},
+		{name: "an unknown prefix kept", version: "3.0", meta: `<dc:title>T</dc:title><meta property="custom:thing">val</meta>`, change: retitle, has: []string{`property="custom:thing"`}},
+		{
+			name: "EPUB 2 authors get opf:role", version: "2.0", meta: `<dc:title>T</dc:title>`,
+			change: func(b *epub.Book) { b.Authors = []epub.Author{{Name: "Ann"}} }, has: []string{`opf:role="aut"`},
+		},
+		{
+			name: "a repeated new author placed once", version: "3.0", meta: `<dc:title>T</dc:title>`,
+			change: func(b *epub.Book) { b.Authors = []epub.Author{{Name: "Ann"}, {Name: "Ann"}} },
+			count:  map[string]int{"<dc:creator": 1}, reread: keepFirst,
+		},
+		{
+			name: "a repeat of a replacing author placed once", version: "3.0", meta: `<dc:title>T</dc:title><dc:creator id="c1">Ann</dc:creator>`,
+			change: func(b *epub.Book) { b.Authors = []epub.Author{{Name: "Bob"}, {Name: "Bob"}} },
+			count:  map[string]int{">Bob<": 1}, reread: keepFirst,
+		},
+		{
+			name: "a repeated subject placed once", version: "3.0", meta: `<dc:title>T</dc:title>`,
+			change: func(b *epub.Book) { b.Subjects = []string{"Alpha", "Alpha", "Beta"} },
+			count:  map[string]int{">Alpha<": 1}, reread: func(m *epub.Metadata) { m.Subjects = []string{"Alpha", "Beta"} },
+		},
+		{
+			name: "an existing subject reused", version: "3.0", meta: `<dc:title>T</dc:title><dc:subject>Keep</dc:subject>`,
+			change: func(b *epub.Book) { b.Subjects = []string{"Keep", "New", "Keep"} },
+			count:  map[string]int{">Keep<": 1}, reread: func(m *epub.Metadata) { m.Subjects = []string{"Keep", "New"} },
+		},
+		{
+			name: "a new series replaces every collection", version: "3.0",
+			meta: `<dc:title>T</dc:title>
+<meta property="belongs-to-collection" id="s1">First</meta>
+<meta refines="#s1" property="collection-type">series</meta>
+<meta property="belongs-to-collection" id="s2">Second</meta>
+<meta refines="#s2" property="collection-type">series</meta>`,
+			change: series("New", "1"), lacks: []string{"First", "Second"},
+		},
+		{
+			name: "calibre's index keeps two parts", version: "2.0", meta: `<dc:title>T</dc:title>`,
+			change: series("S", "1.2.3"), has: []string{`calibre:series_index" content="1.2"`},
+			reread: func(m *epub.Metadata) { m.Series = &epub.Series{Name: "S", Index: "1.2"} },
+		},
+		{name: "group-position keeps every part", version: "3.0", meta: `<dc:title>T</dc:title>`, change: series("S", "1.2.3"), has: []string{">1.2.3<"}},
+		{
+			name: "clearing the series drops calibre meta", version: "2.0",
+			meta:   `<dc:title>T</dc:title><meta name="calibre:series" content="Old"/><meta name="calibre:series_index" content="5"/>`,
+			change: func(b *epub.Book) { b.Series = nil }, lacks: []string{"calibre:series"},
+		},
+		{
+			name: "only the dropped subject goes", version: "3.0",
+			meta:   `<dc:title>T</dc:title><dc:subject>Keep</dc:subject><dc:subject>Drop</dc:subject>`,
+			change: func(b *epub.Book) { b.Subjects = []string{"Keep"} }, has: []string{">Keep<"}, lacks: []string{">Drop<"},
+		},
+	} {
+		var want epub.Metadata
 
-	b, _ := edit(t, "3.0", meta, nil, func(*epub.Book) {})
-	if len(b.Contributors) != 1 {
-		t.Errorf("duplicate role reported twice: %+v", b.Contributors)
+		b, opf := edit(t, tc.version, tc.meta, tc.extra, func(b *epub.Book) {
+			tc.change(b)
+			want = b.Metadata
+		})
+
+		if tc.reread != nil {
+			tc.reread(&want)
+		}
+
+		if !reflect.DeepEqual(b.Metadata, want) {
+			t.Errorf("%s: reread %+v, want %+v", tc.name, b.Metadata, want)
+		}
+
+		for _, re := range tc.has {
+			if !regexp.MustCompile(re).MatchString(opf) {
+				t.Errorf("%s: no %s in\n%s", tc.name, re, opf)
+			}
+		}
+
+		for _, re := range tc.lacks {
+			if regexp.MustCompile(re).MatchString(opf) {
+				t.Errorf("%s: %s in\n%s", tc.name, re, opf)
+			}
+		}
+
+		for sub, n := range tc.count {
+			if got := strings.Count(opf, sub); got != n {
+				t.Errorf("%s: %d of %s, want %d, in\n%s", tc.name, got, sub, n, opf)
+			}
+		}
 	}
 }
 
-func TestVocabSameFalseForDifferent(t *testing.T) {
-	opf := strings.Replace(epubtest.OPF("3.0", `<dc:identifier id="uid">x</dc:identifier><dc:title>T</dc:title>`),
-		`<item id="cover" href="cover.png" media-type="image/png" properties="cover-image"/>`,
-		`<item id="other" href="other.gif" media-type="image/gif" properties="mathml"/>
-<item id="cover" href="cover.png" media-type="image/png" properties="cover-image"/>`, 1)
-	p := filepath.Join(t.TempDir(), "b.epub")
-	epubtest.Write(t, p, epubtest.Bytes(opf, map[string]string{"OEBPS/other.gif": "gif"}))
+// The NCX holds as many docAuthors as there are authors, before the navMap, and
+// gains none if it had none.
+func TestNCXFollowsAuthorEdits(t *testing.T) {
+	docAuthors := func(names ...string) string {
+		var s strings.Builder
+		for _, n := range names {
+			s.WriteString("<docAuthor><text>" + n + "</text></docAuthor>")
+		}
 
-	b, err := epub.Open(p)
-	epubtest.Must(t, err)
-
-	defer b.Close()
-
-	if b.CoverPath() != "OEBPS/cover.png" {
-		t.Errorf("Same mutant picked wrong cover: %q", b.CoverPath())
+		return s.String()
 	}
-}
 
-func TestRefitFromSpine(t *testing.T) {
-	opf := `<?xml version="1.0" encoding="UTF-8"?>
-<package xmlns="http://www.idpf.org/2007/opf" version="3.0" unique-identifier="uid">
-<metadata xmlns:dc="http://purl.org/dc/elements/1.1/">
-<dc:identifier id="uid">x</dc:identifier><dc:title>T</dc:title>
-</metadata>
-<manifest>
-<item id="cover" href="cover.png" media-type="image/png" properties="cover-image"/>
-<item id="page" href="cover.xhtml" media-type="application/xhtml+xml"/>
-</manifest>
-<spine><itemref idref="page"/></spine>
-</package>`
+	for _, tc := range []struct {
+		name, opf, ncx string
+		authors        []string
+	}{
+		{"one grows to three", epubtest.Simple("T", "Old"), docAuthors("Old"), []string{"A", "B", "C"}},
+		{"two grow to four", epubtest.Simple("T", "Orig"), docAuthors("1", "2"), []string{"A", "B", "C", "D"}},
+		{"three shrink to one", epubtest.Simple("T", "A", "B", "C"), docAuthors("A", "B", "C"), []string{"Only"}},
+		{"none stay none", epubtest.Simple("T"), "", nil},
+	} {
+		ncx := `<ncx xmlns="http://www.daisy.org/z3986/2005/ncx/" version="2005-1"><head/><docTitle><text>old</text></docTitle>` +
+			tc.ncx + `<navMap><navPoint id="p1"><navLabel><text>Ch</text></navLabel><content src="a.xhtml"/></navPoint></navMap></ncx>`
 
-	p := filepath.Join(t.TempDir(), "b.epub")
-	epubtest.Write(t, p, epubtest.Bytes(opf, map[string]string{
-		"OEBPS/cover.xhtml": `<html xmlns="http://www.w3.org/1999/xhtml"><body><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 4 4"><image width="4" height="4" href="cover.png"/></svg></body></html>`,
-	}))
+		authors := tc.authors
+		if authors == nil {
+			authors = []string{"X"}
+		}
 
-	b, err := epub.Open(p)
-	epubtest.Must(t, err)
+		b, _ := edit(t, "3.0", "", map[string]string{"OEBPS/content.opf": tc.opf, "OEBPS/toc.ncx": ncx}, func(b *epub.Book) {
+			b.Authors = nil
+			for _, n := range authors {
+				b.Authors = append(b.Authors, epub.Author{Name: n})
+			}
+		})
 
-	epubtest.Must(t, b.SetCover(epubtest.PNG(10, 8)))
-	epubtest.Must(t, b.Save())
-	got, _ := b.ReadEntry("OEBPS/cover.xhtml")
-	b.Close()
+		if got := ncxTexts(t, b, "docAuthor"); !slices.Equal(got, tc.authors) {
+			t.Errorf("%s: docAuthor = %q, want %q", tc.name, got, tc.authors)
+		}
 
-	if !strings.Contains(string(got), `viewBox="0 0 10 8"`) {
-		t.Errorf("cover page from spine not refitted:\n%s", got)
+		root := ncxDoc(t, b)
+		if kids := root.ChildElements(); kids[len(kids)-1].Tag != "navMap" || root.FindElement("//navPoint[@id='p1']") == nil {
+			t.Errorf("%s: navMap moved or lost:\n%s", tc.name, entry(t, b, "OEBPS/toc.ncx"))
+		}
 	}
 }

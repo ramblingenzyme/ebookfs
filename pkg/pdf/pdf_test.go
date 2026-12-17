@@ -127,6 +127,7 @@ func TestEveryFieldRoundTrips(t *testing.T) {
 func TestSourcePrecedence(t *testing.T) {
 	for _, c := range []struct{ modDate, xmpDates, want string }{
 		{"D:20300101000000+01'00'", "<xmp:MetadataDate>2020-01-01T00:00:00Z</xmp:MetadataDate>", "Dict"},
+		{"D:20300101000000Z", "<xmp:MetadataDate>2000-01-01T00:00:00Z</xmp:MetadataDate>", "Dict"},
 		{"D:2010", "<xmp:MetadataDate>2020-01-01</xmp:MetadataDate><xmp:ModifyDate>1990</xmp:ModifyDate>", "Packet"},
 		{"D:20300101-05'00", "<xmp:ModifyDate>2029-12-31T23:00</xmp:ModifyDate>", "Dict"},
 		{"D:2030Z", "", "Packet"},
@@ -171,11 +172,12 @@ func TestSaveAddsPacket(t *testing.T) {
 
 func TestSaveRefuses(t *testing.T) {
 	for name, d := range map[string]doc{
-		"signed":    {objs: append(objects("/AcroForm 4 0 R", "", nil), "<</SigFlags 3>>"), trailer: "/Info 2 0 R"},
-		"certified": {objs: objects("/Perms<<>>", "", nil), trailer: "/Info 2 0 R"},
-		"bad xmp":   {objs: objects("", "", []byte("<x:xmpmeta")), trailer: "/Info 2 0 R"},
-		"no rdf":    {objs: objects("", "", []byte("<x/>")), trailer: "/Info 2 0 R"},
-		"lzw xmp":   {objs: append(objects("/Metadata 4 0 R", "", nil), streamObj("/Filter/LZWDecode", []byte("x"))), trailer: "/Info 2 0 R"},
+		"signed":      {objs: append(objects("/AcroForm 4 0 R", "", nil), "<</SigFlags 3>>"), trailer: "/Info 2 0 R"},
+		"certified":   {objs: objects("/Perms<<>>", "", nil), trailer: "/Info 2 0 R"},
+		"bad xmp":     {objs: objects("", "", []byte("<x:xmpmeta")), trailer: "/Info 2 0 R"},
+		"no rdf":      {objs: objects("", "", []byte("<x/>")), trailer: "/Info 2 0 R"},
+		"lzw xmp":     {objs: append(objects("/Metadata 4 0 R", "", nil), streamObj("/Filter/LZWDecode", []byte("x"))), trailer: "/Info 2 0 R"},
+		"predictor 5": {objs: append(objects("/Metadata 4 0 R", "", nil), streamObj("/Filter/FlateDecode/DecodeParms<</Predictor 5/Columns 4>>", deflate(packet("")))), trailer: "/Info 2 0 R"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			p := write(t, d.bytes())
@@ -195,7 +197,7 @@ func TestSaveRefuses(t *testing.T) {
 
 	b := open(t, write(t, doc{objs: objects("", "", nil)}.bytes()))
 
-	b.Title = "a\x01"
+	b.Title = "a\x00"
 	if err := b.Save(); err == nil {
 		t.Fatal("saved a control character")
 	}
@@ -238,7 +240,15 @@ func TestCloseTwiceAndReadAfterClose(t *testing.T) {
 		t.Fatalf("ReadAt = %q, %v", buf, err)
 	}
 
+	if f.Closed() {
+		t.Error("Closed before Close")
+	}
+
 	epubtest.Must(t, f.Close())
+
+	if !f.Closed() {
+		t.Error("not Closed after Close")
+	}
 
 	if err := f.Close(); !errors.Is(err, pdf.ErrClosed) {
 		t.Errorf("second Close = %v, want ErrClosed", err)
@@ -246,16 +256,6 @@ func TestCloseTwiceAndReadAfterClose(t *testing.T) {
 
 	if _, err := f.ReadAt(buf, 0); !errors.Is(err, pdf.ErrClosed) {
 		t.Errorf("ReadAt after Close = %v, want ErrClosed", err)
-	}
-}
-
-// XMP §7.5 lets a qualifier be an attribute of the rdf:Description.
-func TestIdentifierQualifierAsAnAttribute(t *testing.T) {
-	xmp := packet(`<xmp:Identifier><rdf:Bag><rdf:li><rdf:Description xmpidq:Scheme="calibre"><rdf:value>1234</rdf:value></rdf:Description></rdf:li></rdf:Bag></xmp:Identifier>`)
-
-	b := open(t, write(t, doc{objs: objects("", "", xmp)}.bytes()))
-	if got := b.Identifiers()["calibre"]; got != "1234" {
-		t.Errorf("Identifiers = %v, want calibre 1234", b.Identifiers())
 	}
 }
 
@@ -307,7 +307,7 @@ func TestOpenReadsTwoObjectsFromOneStream(t *testing.T) {
 }
 
 // The file has no information dictionary, so the save adds one beside the
-// catalog's language.
+// catalog's language. A later save rewrites the catalog's language.
 func TestSaveAddsAnInformationDictionary(t *testing.T) {
 	p := write(t, doc{objs: objects("/Lang (en)", "", nil)}.bytes())
 
@@ -317,6 +317,14 @@ func TestSaveAddsAnInformationDictionary(t *testing.T) {
 
 	if got := open(t, p); got.Title != "New" || got.Language != "en" {
 		t.Errorf("Title = %q, Language = %q; want New, en", got.Title, got.Language)
+	}
+
+	b = open(t, p)
+	b.Language = "fr"
+	epubtest.Must(t, b.Save())
+
+	if got := open(t, p).Language; got != "fr" {
+		t.Errorf("Language = %q after an edit, want fr", got)
 	}
 }
 
@@ -362,182 +370,6 @@ func TestSaveKeepsLineBreaks(t *testing.T) {
 
 	if got := open(t, p).Description; got != "one\ntwo\tthree\r" {
 		t.Errorf("Description = %q", got)
-	}
-}
-
-// ADR 0030: the series is written in calibre's form, a resource whose
-// rdf:value is the name.
-func TestSaveWritesTheSeriesAsCalibreDoes(t *testing.T) {
-	p := write(t, doc{objs: objects("", "", packet(`<dc:title>T</dc:title>`))}.bytes())
-
-	b := open(t, p)
-	b.Series = &pdf.Series{Name: "Saga", Index: "2"}
-	epubtest.Must(t, b.Save())
-
-	data, err := os.ReadFile(p)
-	epubtest.Must(t, err)
-
-	if !bytes.Contains(data, []byte(`<calibre:series rdf:parseType="Resource">`)) {
-		t.Error("the series is not a calibre resource")
-	}
-}
-
-func TestNameEscapeDecode(t *testing.T) {
-	// A dict key with #xx escapes that decode to "Title".
-	info := "/T#69tle(Escaped)"
-	p := write(t, doc{objs: objects("", info, nil), trailer: "/Info 2 0 R"}.bytes())
-	b := open(t, p)
-
-	if b.Title != "Escaped" {
-		t.Errorf("name escape not decoded: title=%q", b.Title)
-	}
-}
-
-func TestLiteralStringEscapes(t *testing.T) {
-	// PDF named escapes: \( -> (, \) -> ), \d -> d (unknown: keep char), \n -> newline.
-	info := "/Title(a\\(b\\)c\\d\\ne)"
-	p := write(t, doc{objs: objects("", info, nil), trailer: "/Info 2 0 R"}.bytes())
-	b := open(t, p)
-
-	if b.Title != "a(b)cd\ne" {
-		t.Errorf("escapes: %q", b.Title)
-	}
-}
-
-func TestHexFilter(t *testing.T) {
-	// ASCIIHexDecode on raw XMP bytes (no Flate).
-	xmp := packet(`<dc:title><rdf:Alt><rdf:li xml:lang="x-default">Hex</rdf:li></rdf:Alt></dc:title>`)
-	encoded := hex.EncodeToString(xmp) + ">"
-
-	objs := append(objects("/Metadata 4 0 R", "", nil),
-		streamObj("/Filter/ASCIIHexDecode /Type/Metadata /Subtype/XML", []byte(encoded)))
-	p := write(t, doc{objs: objs, trailer: "/Info 2 0 R"}.bytes())
-	b := open(t, p)
-
-	if b.Title != "Hex" {
-		t.Errorf("hex filter: title=%q", b.Title)
-	}
-}
-
-func TestASCII85Filter(t *testing.T) {
-	xmp := packet(`<dc:title><rdf:Alt><rdf:li xml:lang="x-default">A85</rdf:li></rdf:Alt></dc:title>`)
-
-	var buf bytes.Buffer
-
-	enc := ascii85.NewEncoder(&buf)
-	_, _ = enc.Write(xmp) // a bytes.Buffer write cannot fail
-	enc.Close()
-	// Stdlib writes without <~ ~> wrapper; add them.
-	body := "<~" + buf.String()
-
-	objs := append(objects("/Metadata 4 0 R", "", nil),
-		streamObj("/Filter/ASCII85Decode /Type/Metadata /Subtype/XML", []byte(body)))
-	p := write(t, doc{objs: objs, trailer: "/Info 2 0 R"}.bytes())
-	b := open(t, p)
-
-	if b.Title != "A85" {
-		t.Errorf("ascii85 filter: title=%q", b.Title)
-	}
-}
-
-func TestPNGPredictor(t *testing.T) {
-	for _, pred := range []int{10, 11, 12, 13, 14} {
-		t.Run(fmt.Sprintf("predictor_%d", pred), func(t *testing.T) {
-			xmp := []byte(packet(`<dc:title><rdf:Alt><rdf:li xml:lang="x-default">P</rdf:li></rdf:Alt></dc:title>`))
-			colWidth := 4
-			filtered := pngRows(slices.Collect(slices.Chunk(xmp, colWidth)), []byte{byte(pred - 10)})
-
-			objs := append(objects("/Metadata 4 0 R", "", nil),
-				streamObj(fmt.Sprintf("/Type/Metadata/Subtype/XML/Filter/FlateDecode"+
-					"/DecodeParms<</Predictor %d/Columns %d>>", pred, colWidth),
-					deflate(filtered)))
-			p := write(t, doc{objs: objs, trailer: "/Info 2 0 R"}.bytes())
-			b := open(t, p)
-
-			if b.Title != "P" {
-				t.Errorf("predictor %d: title=%q", pred, b.Title)
-			}
-		})
-	}
-}
-
-func TestTIFFPredictorBPP2(t *testing.T) {
-	xmp := packet(`<dc:title><rdf:Alt><rdf:li xml:lang="x-default">TIFF</rdf:li></rdf:Alt></dc:title>`)
-	tiffed := make([]byte, len(xmp))
-	copy(tiffed, xmp)
-
-	for i := 2; i < len(tiffed); i++ {
-		tiffed[i] = xmp[i] - xmp[i-2]
-	}
-
-	objs := append(objects("/Metadata 4 0 R", "", nil),
-		streamObj(fmt.Sprintf("/Type/Metadata/Subtype/XML/Filter/FlateDecode"+
-			"/DecodeParms<</Predictor 2/Columns %d/Colors 2>>", len(xmp)),
-			deflate(tiffed)))
-	p := write(t, doc{objs: objs, trailer: "/Info 2 0 R"}.bytes())
-	b := open(t, p)
-
-	if b.Title != "TIFF" {
-		t.Errorf("TIFF bpp=2: title=%q", b.Title)
-	}
-}
-
-func TestFilterChain(t *testing.T) {
-	// Two filters: ASCII85 then Flate. Filter array is applied in order.
-	xmp := packet(`<dc:title><rdf:Alt><rdf:li xml:lang="x-default">Chain</rdf:li></rdf:Alt></dc:title>`)
-	compressed := deflate(xmp)
-
-	var buf bytes.Buffer
-
-	enc := ascii85.NewEncoder(&buf)
-	_, _ = enc.Write(compressed) // a bytes.Buffer write cannot fail
-	enc.Close()
-
-	body := "<~" + buf.String()
-
-	objs := append(objects("/Metadata 4 0 R", "", nil),
-		streamObj("/Type/Metadata/Subtype/XML/Filter[/ASCII85Decode/FlateDecode]", []byte(body)))
-	p := write(t, doc{objs: objs, trailer: "/Info 2 0 R"}.bytes())
-	b := open(t, p)
-
-	if b.Title != "Chain" {
-		t.Errorf("filter chain: title=%q", b.Title)
-	}
-}
-
-func TestTrailerIDRegenerated(t *testing.T) {
-	p := write(t, doc{objs: objects("", "/Title(T)", nil), trailer: "/Info 2 0 R/ID[<AABB><CCDD>]"}.bytes())
-	b := open(t, p)
-
-	b.Title = "Changed"
-	epubtest.Must(t, b.Save())
-
-	raw, _ := os.ReadFile(p)
-	// newSecondID: first ID preserved, second replaced with random.
-	// Original bytes remain (incremental update appends), so <CCDD> is in the
-	// original part. The new trailer should have a different second element.
-	tail := string(raw[len(raw)-200:])
-	if !strings.Contains(tail, "AABB") {
-		t.Errorf("first ID not preserved in tail: %s", tail)
-	}
-
-	if strings.Contains(tail, "CCDD") {
-		t.Errorf("second ID not regenerated: %s", tail)
-	}
-}
-
-func TestNoIDStaysWithout(t *testing.T) {
-	p := write(t, doc{objs: objects("", "/Title(T)", nil), trailer: "/Info 2 0 R"}.bytes())
-	b := open(t, p)
-
-	b.Title = "Changed"
-	epubtest.Must(t, b.Save())
-
-	raw, _ := os.ReadFile(p)
-	tail := string(raw[len(raw)-300:])
-
-	if strings.Contains(tail, "/ID[") {
-		t.Error("save added /ID to a file that had none")
 	}
 }
 
@@ -614,165 +446,6 @@ func TestIndexSubsections(t *testing.T) {
 	}
 }
 
-func TestSingleValuedFromXMPArray(t *testing.T) {
-	// Title reads from XMP Alt array; only first (x-default) becomes the value.
-	xmp := packet(`<dc:title><rdf:Alt>
-<rdf:li xml:lang="x-default">First</rdf:li>
-<rdf:li xml:lang="fr">Second</rdf:li></rdf:Alt></dc:title>`)
-	p := write(t, doc{objs: objects("", "", xmp), trailer: "/Info 2 0 R"}.bytes())
-	b := open(t, p)
-
-	if b.Title != "First" {
-		t.Fatalf("title %q", b.Title)
-	}
-}
-
-func TestFilledSkipsBlankSubjects(t *testing.T) {
-	xmp := packet(`<dc:subject><rdf:Bag>
-<rdf:li>Real</rdf:li><rdf:li> </rdf:li><rdf:li>  </rdf:li></rdf:Bag></dc:subject>`)
-	p := write(t, doc{objs: objects("", "", xmp), trailer: "/Info 2 0 R"}.bytes())
-	b := open(t, p)
-
-	if len(b.Subjects) != 1 || b.Subjects[0] != "Real" {
-		t.Errorf("subjects: %v", b.Subjects)
-	}
-}
-
-func TestUpdateStreamSection(t *testing.T) {
-	p := write(t, doc{objs: objects("", "/Title(T)", nil), trailer: "/Info 2 0 R", stream: true}.bytes())
-	b := open(t, p)
-	b.Title = "Stream"
-	epubtest.Must(t, b.Save())
-
-	b2 := open(t, p)
-	if b2.Title != "Stream" {
-		t.Errorf("stream update: title=%q", b2.Title)
-	}
-}
-
-func TestCalibreSeriesQualified(t *testing.T) {
-	xmp := packet(`<calibre:series rdf:parseType="Resource"><rdf:value>Saga</rdf:value><calibreSI:series_index>3</calibreSI:series_index></calibre:series>`)
-	p := write(t, doc{objs: objects("", "", xmp), trailer: "/Info 2 0 R"}.bytes())
-	b := open(t, p)
-
-	if b.Series == nil || b.Series.Name != "Saga" || b.Series.Index != "3" {
-		t.Errorf("series: %+v", b.Series)
-	}
-
-	b.Series = &pdf.Series{Name: "Cycle", Index: "1"}
-	epubtest.Must(t, b.Save())
-
-	b2 := open(t, p)
-	if b2.Series == nil || b2.Series.Name != "Cycle" || b2.Series.Index != "1" {
-		t.Errorf("series after edit: %+v", b2.Series)
-	}
-}
-
-func TestStoreApplyCatalogLang(t *testing.T) {
-	p := write(t, doc{objs: objects("/Lang(en)", "", nil), trailer: "/Info 2 0 R"}.bytes())
-	b := open(t, p)
-
-	b.Language = "fr"
-	epubtest.Must(t, b.Save())
-
-	b2 := open(t, p)
-	if b2.Language != "fr" {
-		t.Errorf("catalog lang: %q", b2.Language)
-	}
-}
-
-func TestSaveControlCharRefuses(t *testing.T) {
-	p := write(t, doc{objs: objects("", "/Title(T)", nil), trailer: "/Info 2 0 R"}.bytes())
-	b := open(t, p)
-	b.Title = "bad\x00char"
-
-	if err := b.Save(); err == nil {
-		t.Error("control char saved")
-	}
-}
-
-func TestPredictorBoundary(t *testing.T) {
-	// Predictor 1 means no prediction (return data unchanged).
-	// The mutant "pred < 1" would try to predict.
-	xmp := packet(`<dc:title><rdf:Alt><rdf:li xml:lang="x-default">B</rdf:li></rdf:Alt></dc:title>`)
-	compressed := deflate(xmp)
-
-	objs := append(objects("/Metadata 4 0 R", "", nil),
-		streamObj("/Type/Metadata/Subtype/XML/Filter/FlateDecode"+
-			"/DecodeParms<</Predictor 1/Columns 4>>", compressed))
-	p := write(t, doc{objs: objs, trailer: "/Info 2 0 R"}.bytes())
-	b := open(t, p)
-
-	if b.Title != "B" {
-		t.Errorf("predictor 1 (none): title=%q", b.Title)
-	}
-}
-
-// Publisher is a single value stored as an XMP bag, so only the first item
-// is read.
-func TestSingleValuedTruncates(t *testing.T) {
-	xmp := packet(`<dc:publisher><rdf:Bag>
-<rdf:li>Pub1</rdf:li><rdf:li>Pub2</rdf:li><rdf:li>Pub3</rdf:li>
-</rdf:Bag></dc:publisher>`)
-	p := write(t, doc{objs: objects("", "", xmp), trailer: "/Info 2 0 R"}.bytes())
-	b := open(t, p)
-
-	if b.Publisher != "Pub1" {
-		t.Fatalf("publisher %q, want Pub1", b.Publisher)
-	}
-
-	// Edit another field: the publisher array beyond [0] survives.
-	b.Language = "fr"
-	epubtest.Must(t, b.Save())
-
-	raw, _ := os.ReadFile(p)
-	if !bytes.Contains(raw, []byte("Pub2")) || !bytes.Contains(raw, []byte("Pub3")) {
-		t.Errorf("single truncation destroyed extra items:\n%s", raw)
-	}
-}
-
-// Blank items are dropped before a single value takes the first.
-func TestFilledDropsBlanks(t *testing.T) {
-	xmp := packet(`<dc:rights><rdf:Alt>
-<rdf:li xml:lang="x-default"> </rdf:li>
-<rdf:li xml:lang="en">Real</rdf:li></rdf:Alt></dc:rights>`)
-	p := write(t, doc{objs: objects("", "", xmp), trailer: "/Info 2 0 R"}.bytes())
-	b := open(t, p)
-
-	// filled() drops blank " ", so only "Real" is left.
-	if b.Rights != "Real" {
-		t.Errorf("rights %q, want Real", b.Rights)
-	}
-}
-
-// A series whose name is only whitespace reads as no series.
-func TestSeriesEmptyName(t *testing.T) {
-	xmp := packet(`<calibre:series rdf:parseType="Resource"><rdf:value> </rdf:value><calibreSI:series_index>1</calibreSI:series_index></calibre:series>`)
-	p := write(t, doc{objs: objects("", "", xmp), trailer: "/Info 2 0 R"}.bytes())
-	b := open(t, p)
-
-	// Empty-name series should not be read as a real series.
-	if b.Series != nil {
-		t.Errorf("whitespace series name: %+v", b.Series)
-	}
-}
-
-func TestSeriesEmptyIndexSkipsQualifier(t *testing.T) {
-	p := write(t, doc{objs: objects("", "", nil), trailer: "/Info 2 0 R"}.bytes())
-	b := open(t, p)
-	b.Series = &pdf.Series{Name: "S", Index: ""}
-	epubtest.Must(t, b.Save())
-
-	raw, _ := os.ReadFile(p)
-	if bytes.Contains(raw, []byte("series_index")) {
-		t.Errorf("empty index wrote qualifier:\n%s", raw)
-	}
-
-	if !bytes.Contains(raw, []byte(">S<")) {
-		t.Error("series name not written")
-	}
-}
-
 // The dictionary's Title is an indirect reference to a string object.
 func TestInlineStringResolution(t *testing.T) {
 	var b bytes.Buffer
@@ -799,21 +472,6 @@ func TestInlineStringResolution(t *testing.T) {
 	}
 }
 
-// The dictionary wins only when it is newer and disagrees with the packet.
-func TestPreferInfoDisagree(t *testing.T) {
-	xmp := packet(`<dc:title><rdf:Alt><rdf:li xml:lang="x-default">Packet</rdf:li></rdf:Alt></dc:title>
-<xmp:MetadataDate>2000-01-01T00:00:00Z</xmp:MetadataDate>`)
-	info := "/Title(Dict)/ModDate(D:20300101000000Z)"
-
-	p := write(t, doc{objs: objects("", info, xmp), trailer: "/Info 2 0 R"}.bytes())
-	b := open(t, p)
-
-	// Dict is newer and disagrees → dict wins.
-	if b.Title != "Dict" {
-		t.Errorf("preferInfo disagree: title=%q, want Dict", b.Title)
-	}
-}
-
 func TestPreferInfoAgree(t *testing.T) {
 	// Same dates, sources agree: the packet is preferred (its list keeps
 	// authors separate).
@@ -830,128 +488,120 @@ func TestPreferInfoAgree(t *testing.T) {
 	}
 }
 
-// §7.3.5: a name decodes #XX escapes wherever they fall.
-func TestNameHexEscape(t *testing.T) {
-	// A # at the very end with fewer than 2 chars after: kept as literal '#'.
-	info := "/Title(V) /#41uthor(A) /B#23C(B)"
-	p := write(t, doc{objs: objects("", info, nil), trailer: "/Info 2 0 R"}.bytes())
-	b := open(t, p)
+func TestReads(t *testing.T) {
+	title := func(b *pdf.Book) any { return b.Title }
+	series := func(b *pdf.Book) any { return b.Series }
 
-	// #41 → 'A', so /#41uthor is /Author.
-	if len(b.Authors) != 1 || b.Authors[0] != "A" {
-		t.Errorf("name escape decode: authors=%v", b.Authors)
+	for _, tc := range []struct {
+		name, info string
+		xmp        []byte
+		got        func(*pdf.Book) any
+		want       any
+	}{
+		{"§7.3.5 escapes in a key", "/T#69tle(Escaped)", nil, title, "Escaped"},
+		{"§7.3.5 escapes anywhere in a key", "/Title(V) /#41uthor(A) /B#23C(B)", nil, func(b *pdf.Book) any { return b.Authors }, []string{"A"}},
+		{"§7.3.4.2 escapes, unknown kept", `/Title(a\(b\)c\d\ne)`, nil, title, "a(b)cd\ne"},
+		{"first of an Alt", "", packet(`<dc:title><rdf:Alt><rdf:li xml:lang="x-default">First</rdf:li><rdf:li xml:lang="fr">Second</rdf:li></rdf:Alt></dc:title>`), title, "First"},
+		{"first of a Bag", "", packet(`<dc:publisher><rdf:Bag><rdf:li>Pub1</rdf:li><rdf:li>Pub2</rdf:li></rdf:Bag></dc:publisher>`), func(b *pdf.Book) any { return b.Publisher }, "Pub1"},
+		{"blank items dropped from a list", "", packet(`<dc:subject><rdf:Bag><rdf:li>Real</rdf:li><rdf:li> </rdf:li><rdf:li>  </rdf:li></rdf:Bag></dc:subject>`), func(b *pdf.Book) any { return b.Subjects }, []string{"Real"}},
+		{"blank items dropped before a single value", "", packet(`<dc:rights><rdf:Alt><rdf:li xml:lang="x-default"> </rdf:li><rdf:li xml:lang="en">Real</rdf:li></rdf:Alt></dc:rights>`), func(b *pdf.Book) any { return b.Rights }, "Real"},
+		{"series as a resource", "", packet(`<calibre:series rdf:parseType="Resource"><rdf:value>Saga</rdf:value><calibreSI:series_index>3</calibreSI:series_index></calibre:series>`), series, &pdf.Series{Name: "Saga", Index: "3"}},
+		{"series as a nested Description", "", packet(`<calibre:series><rdf:Description rdf:value="Saga"><calibreSI:series_index>5</calibreSI:series_index></rdf:Description></calibre:series>`), series, &pdf.Series{Name: "Saga", Index: "5"}},
+		{"blank series name", "", packet(`<calibre:series rdf:parseType="Resource"><rdf:value> </rdf:value><calibreSI:series_index>1</calibreSI:series_index></calibre:series>`), series, (*pdf.Series)(nil)},
+		{"qualifier as a child of a resource item", "", packet(`<xmp:Identifier><rdf:Bag><rdf:li rdf:parseType="Resource" xmlns:xmpidq="http://ns.adobe.com/xmp/Identifier/qual/1.0/"><xmpidq:Scheme>ISBN</xmpidq:Scheme><rdf:value>978-0</rdf:value></rdf:li></rdf:Bag></xmp:Identifier>`), func(b *pdf.Book) any { return b.Identifiers()["isbn"] }, "978-0"},
+		{"XMP §7.5 qualifier as an attribute", "", packet(`<xmp:Identifier><rdf:Bag><rdf:li><rdf:Description xmpidq:Scheme="calibre"><rdf:value>1234</rdf:value></rdf:Description></rdf:li></rdf:Bag></xmp:Identifier>`), func(b *pdf.Book) any { return b.Identifiers()["calibre"] }, "1234"},
+	} {
+		b := open(t, write(t, doc{objs: objects("", tc.info, tc.xmp), trailer: "/Info 2 0 R"}.bytes()))
+
+		if got := tc.got(b); !reflect.DeepEqual(got, tc.want) {
+			t.Errorf("%s: %#v, want %#v", tc.name, got, tc.want)
+		}
 	}
 }
 
-// Save replaces the second element of a two-element /ID, and leaves an /ID of
-// any other length alone.
-func TestIDNotRegeneratedWrongLen(t *testing.T) {
-	p := write(t, doc{objs: objects("", "/Title(T)", nil), trailer: "/Info 2 0 R/ID[<AABB>]"}.bytes())
-	b := open(t, p)
-	b.Title = "X"
-	epubtest.Must(t, b.Save())
+// Each stream holds the same packet under another filter chain.
+func TestReadsFilteredStreams(t *testing.T) {
+	xmp := packet(`<dc:title><rdf:Alt><rdf:li xml:lang="x-default">Filtered</rdf:li></rdf:Alt></dc:title>`)
 
-	raw, _ := os.ReadFile(p)
-	trailer := raw[bytes.LastIndex(raw, []byte("trailer")):]
+	a85 := func(b []byte) []byte {
+		var buf bytes.Buffer
 
-	if !bytes.Contains(trailer, []byte("/ID [<AABB>]")) {
-		t.Errorf("one-element ID changed:\n%s", trailer)
+		enc := ascii85.NewEncoder(&buf)
+		_, _ = enc.Write(b) // a bytes.Buffer write cannot fail
+		enc.Close()
+
+		return append([]byte("<~"), buf.Bytes()...)
+	}
+
+	tiff := slices.Clone(xmp)
+	for i := 2; i < len(xmp); i++ {
+		tiff[i] = xmp[i] - xmp[i-2]
+	}
+
+	filters := map[string][]byte{
+		"/Filter/ASCIIHexDecode":                                    []byte(hex.EncodeToString(xmp) + ">"),
+		"/Filter/ASCII85Decode":                                     a85(xmp),
+		"/Filter[/ASCII85Decode/FlateDecode]":                       a85(deflate(xmp)),
+		"/Filter[5/FlateDecode]":                                    deflate(xmp),
+		"/Filter/FlateDecode/DecodeParms<</Predictor 1/Columns 4>>": deflate(xmp),
+		fmt.Sprintf("/Filter/FlateDecode/DecodeParms<</Predictor 2/Columns %d/Colors 2>>", len(xmp)): deflate(tiff),
+	}
+
+	for pred := 10; pred <= 14; pred++ {
+		png := pngRows(slices.Collect(slices.Chunk(xmp, 4)), []byte{byte(pred - 10)})
+		filters[fmt.Sprintf("/Filter/FlateDecode/DecodeParms<</Predictor %d/Columns 4>>", pred)] = deflate(png)
+	}
+
+	for dict, data := range filters {
+		objs := append(objects("/Metadata 4 0 R", "", nil), streamObj("/Type/Metadata/Subtype/XML"+dict, data))
+		if got := open(t, write(t, doc{objs: objs, trailer: "/Info 2 0 R"}.bytes())).Title; got != "Filtered" {
+			t.Errorf("%s: Title = %q", dict, got)
+		}
 	}
 }
 
-func TestModDateWritten(t *testing.T) {
-	p := write(t, doc{objs: objects("", "/Title(T)", nil), trailer: "/Info 2 0 R"}.bytes())
-	b := open(t, p)
-	b.Title = "Changed"
-	epubtest.Must(t, b.Save())
+// Each row asserts on the bytes a save appends, so the original's bytes cannot
+// satisfy it.
+func TestSaveWrites(t *testing.T) {
+	retitle := func(b *pdf.Book) { b.Title = "Changed" }
 
-	raw, _ := os.ReadFile(p)
-	if !bytes.Contains(raw, []byte("/ModDate")) {
-		t.Error("ModDate not written on save")
-	}
-}
+	for _, tc := range []struct {
+		name, trailer string
+		xmp           []byte
+		edit          func(*pdf.Book)
+		has, lacks    []string
+	}{
+		{"§14.4 a new second ID", "/ID[<AABB><CCDD>]", nil, retitle, []string{"AABB"}, []string{"CCDD"}},
+		{"no ID where there was none", "", nil, retitle, nil, []string{"/ID"}},
+		{"an ID of another length kept", "/ID[<AABB>]", nil, retitle, []string{"/ID [<AABB>]"}, nil},
+		{"ModDate", "", nil, retitle, []string{"/ModDate"}, nil},
+		{"sort title as a simple property", "", nil, func(b *pdf.Book) { b.SortTitle = "Sorted" }, []string{"<calibre:title_sort>Sorted</calibre:title_sort>"}, nil},
+		{"ADR 0030 series as calibre writes it", "", nil, func(b *pdf.Book) { b.Series = &pdf.Series{Name: "Saga", Index: "2"} }, []string{`<calibre:series rdf:parseType="Resource">`}, nil},
+		{"series without an index", "", nil, func(b *pdf.Book) { b.Series = &pdf.Series{Name: "S"} }, []string{">S<"}, []string{"series_index"}},
+		{"CDATA kept", "", packet(`<dc:description><![CDATA[A <b> & c]]></dc:description><dc:title>T</dc:title>`), func(b *pdf.Book) { b.Publisher = "P" }, []string{"A <b> & c"}, nil},
+		{"rdf:about copied", "", bytes.Replace(packet(""), []byte(`rdf:about=""`), []byte(`rdf:about="urn:uuid:test"`), 1), retitle, []string{`rdf:about="urn:uuid:test"`}, nil},
+		{"unread Bag items kept", "", packet(`<dc:publisher><rdf:Bag><rdf:li>Pub1</rdf:li><rdf:li>Pub2</rdf:li><rdf:li>Pub3</rdf:li></rdf:Bag></dc:publisher>`), func(b *pdf.Book) { b.Language = "fr" }, []string{"Pub2", "Pub3"}, nil},
+	} {
+		data := doc{objs: objects("", "/Title(T)", tc.xmp), trailer: "/Info 2 0 R" + tc.trailer}.bytes()
+		p := write(t, data)
+		b := open(t, p)
+		tc.edit(b)
+		epubtest.Must(t, b.Save())
 
-// The series is a nested rdf:Description, not parseType="Resource", and the
-// Description holds the qualifiers.
-func TestRDFDescriptionQualifiers(t *testing.T) {
-	xmp := packet(`<calibre:series><rdf:Description rdf:value="Saga"><calibreSI:series_index>5</calibreSI:series_index></rdf:Description></calibre:series>`)
-	p := write(t, doc{objs: objects("", "", xmp), trailer: "/Info 2 0 R"}.bytes())
-	b := open(t, p)
+		raw, err := os.ReadFile(p)
+		epubtest.Must(t, err)
 
-	if b.Series == nil || b.Series.Name != "Saga" || b.Series.Index != "5" {
-		t.Errorf("rdf:Description child: series=%+v", b.Series)
-	}
-}
+		update := string(raw[len(data):])
+		for _, s := range tc.has {
+			if !strings.Contains(update, s) {
+				t.Errorf("%s: update lacks %q:\n%s", tc.name, s, update)
+			}
+		}
 
-// The identifier's scheme is a child element of a parseType="Resource" item.
-func TestRDFResourceItemQualifier(t *testing.T) {
-	xmp := packet(`<xmp:Identifier><rdf:Bag><rdf:li rdf:parseType="Resource" xmlns:xmpidq="http://ns.adobe.com/xmp/Identifier/qual/1.0/"><xmpidq:Scheme>ISBN</xmpidq:Scheme><rdf:value>978-0</rdf:value></rdf:li></rdf:Bag></xmp:Identifier>`)
-	p := write(t, doc{objs: objects("", "", xmp), trailer: "/Info 2 0 R"}.bytes())
-	b := open(t, p)
-
-	ids := b.Identifiers()
-	if ids["isbn"] != "978-0" {
-		t.Errorf("attr qualifier ids: %v", ids)
-	}
-}
-
-// SortTitle is a simple XMP property, written as the element's text.
-func TestSimpleWriteText(t *testing.T) {
-	p := write(t, doc{objs: objects("", "", nil), trailer: "/Info 2 0 R"}.bytes())
-	b := open(t, p)
-	b.SortTitle = "Sorted"
-	epubtest.Must(t, b.Save())
-
-	raw, _ := os.ReadFile(p)
-	if !bytes.Contains(raw, []byte("<calibre:title_sort>Sorted</calibre:title_sort>")) {
-		t.Errorf("Simple form not written:\n%s", raw)
-	}
-}
-
-// An edit to another field leaves a CDATA section as CDATA.
-func TestXMPPreservesCDATA(t *testing.T) {
-	xmp := packet(`<dc:description><![CDATA[A <b> & c]]></dc:description>
-<dc:title><rdf:Alt><rdf:li xml:lang="x-default">T</rdf:li></rdf:Alt></dc:title>`)
-	p := write(t, doc{objs: objects("", "", xmp), trailer: "/Info 2 0 R"}.bytes())
-	b := open(t, p)
-	b.Publisher = "P"
-	epubtest.Must(t, b.Save())
-
-	raw, _ := os.ReadFile(p)
-	if !bytes.Contains(raw, []byte("A <b> & c")) {
-		t.Errorf("CDATA text not preserved:\n%s", raw)
-	}
-}
-
-// A description that Edit adds copies the packet's existing rdf:about.
-func TestXMPAboutPreserved(t *testing.T) {
-	xmp := []byte(strings.Replace(string(packet("")), `rdf:about=""`, `rdf:about="urn:uuid:test"`, 1))
-	p := write(t, doc{objs: objects("", "", xmp), trailer: "/Info 2 0 R"}.bytes())
-	b := open(t, p)
-	b.Title = "New"
-	epubtest.Must(t, b.Save())
-
-	raw, _ := os.ReadFile(p)
-	if !bytes.Contains(raw, []byte(`rdf:about="urn:uuid:test"`)) {
-		t.Errorf("about not preserved:\n%s", raw)
-	}
-}
-
-// Save adds a packet to a file with none, under a new object number.
-func TestPutAllocatesNewRef(t *testing.T) {
-	p := write(t, doc{objs: objects("", "/Title(T)", nil), trailer: "/Info 2 0 R"}.bytes())
-	b := open(t, p)
-	b.Publisher = "New"
-	epubtest.Must(t, b.Save())
-
-	// Verify: the catalog now has /Metadata pointing to a new stream.
-	b2 := open(t, p)
-	if b2.Publisher != "New" {
-		t.Fatalf("publisher: %q", b2.Publisher)
-	}
-
-	raw, _ := os.ReadFile(p)
-	if !bytes.Contains(raw, []byte("/Metadata")) {
-		t.Error("Metadata not added to catalog")
+		for _, s := range tc.lacks {
+			if strings.Contains(update, s) {
+				t.Errorf("%s: update has %q:\n%s", tc.name, s, update)
+			}
+		}
 	}
 }

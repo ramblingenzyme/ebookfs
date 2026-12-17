@@ -29,36 +29,42 @@ func TestAdd(t *testing.T) {
 	}
 }
 
-func TestAddStreamEntriesZeroWidthKind(t *testing.T) {
-	// W[0 4 0]: zero-width kind field means type 1 (§7.5.8.2).
-	tbl := newTable(nil, 0)
-	data := []byte{0x00, 0x00, 0x00, 0x42}
-	w := [3]int{0, 4, 0}
-	index := []int64{0, 1}
+// §7.5.8.2: a zero-width kind field means type 1. §7.5.8.3: a kind past 2
+// is free.
+func TestAddStreamEntries(t *testing.T) {
+	for _, tc := range []struct {
+		data []byte
+		w    [3]int
+		want entry
+	}{
+		{[]byte{0x00, 0x00, 0x00, 0x42}, [3]int{0, 4, 0}, entry{kind: 1, a: 0x42}},
+		{[]byte{0x05, 0x00, 0x01, 0x00}, [3]int{1, 2, 1}, entry{kind: 0, a: 1}},
+	} {
+		tbl := newTable(nil, 0)
+		if err := tbl.addStreamEntries(tc.data, tc.w, []int64{0, 1}); err != nil {
+			t.Fatal(err)
+		}
 
-	err := tbl.addStreamEntries(data, w, index)
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	if e := tbl.entries[0]; e.kind != 1 || e.a != 0x42 {
-		t.Errorf("entry[0] = %+v, want kind=1 offset=66", e)
+		if e := tbl.entries[0]; e.kind != tc.want.kind || e.a != tc.want.a {
+			t.Errorf("W %v: entry %+v, want %+v", tc.w, e, tc.want)
+		}
 	}
 }
 
-func TestAddStreamEntriesKindOver2(t *testing.T) {
-	// §7.5.8.3: any kind > 2 is treated as free (kind 0).
-	tbl := newTable(nil, 0)
-	data := []byte{0x05, 0x00, 0x01, 0x00}
-	w := [3]int{1, 2, 1}
-	index := []int64{0, 1}
-
-	if err := tbl.addStreamEntries(data, w, index); err != nil {
-		t.Fatal(err)
-	}
-
-	if e := tbl.entries[0]; e.kind != 0 {
-		t.Errorf("kind = %d, want 0", e.kind)
+// A field is at most 8 bytes wide.
+func TestWidths(t *testing.T) {
+	for _, tc := range []struct {
+		in cos.Array
+		ok bool
+	}{
+		{cos.Array{int64(8), int64(8), int64(8)}, true},
+		{cos.Array{int64(1), int64(4), int64(2)}, true},
+		{cos.Array{int64(8), int64(8), int64(9)}, false},
+	} {
+		w, err := widths(tc.in)
+		if (err == nil) != tc.ok || tc.ok && (w != [3]int{int(tc.in[0].(int64)), int(tc.in[1].(int64)), int(tc.in[2].(int64))}) {
+			t.Errorf("widths(%v) = %v, %v", tc.in, w, err)
+		}
 	}
 }
 
@@ -84,30 +90,6 @@ func TestReadTableEmptySubsection(t *testing.T) {
 
 	if len(tbl.entries) != 0 {
 		t.Errorf("empty subsection should have no entries, got %d", len(tbl.entries))
-	}
-}
-
-func TestWidthsBoundary(t *testing.T) {
-	// Width of exactly 8 should pass.
-	w, err := widths(cos.Array{int64(8), int64(8), int64(8)})
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	if w != [3]int{8, 8, 8} {
-		t.Errorf("w = %v", w)
-	}
-
-	// Width of 9 should fail.
-	_, err = widths(cos.Array{int64(8), int64(8), int64(9)})
-	if err == nil {
-		t.Error("width 9 should fail")
-	}
-
-	// Exactly 3 elements is fine.
-	w3, err := widths(cos.Array{int64(1), int64(4), int64(2)})
-	if err != nil || w3 != [3]int{1, 4, 2} {
-		t.Errorf("basic: w=%v err=%v", w3, err)
 	}
 }
 

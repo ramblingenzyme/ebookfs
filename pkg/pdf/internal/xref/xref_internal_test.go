@@ -108,50 +108,26 @@ func TestScanToEndstream(t *testing.T) {
 	}
 }
 
-func TestFindStartxrefBoundary(t *testing.T) {
-	// startxref offset exactly equals file size → out of bounds.
-	body := "%PDF-1.7\nhello\nstartxref\n15\n%%EOF\n"
-	// len(body) is 33; 15 is inside; file_size - 1 = 32.
-	// Let's make startxref point to exactly size:
-	size := int64(len(body))
-	data := fmt.Sprintf("%%PDF-1.7\nhello\nstartxref\n%d\n%%%%EOF\n", size)
-
-	_, err := Open(strings.NewReader(data), int64(len(data)))
-	if err == nil {
-		t.Fatal("startxref == size should be out of bounds")
-	}
-
-	if !strings.Contains(err.Error(), "outside") {
-		t.Errorf("err = %v", err)
-	}
-}
-
-func TestResolveMissingRef(t *testing.T) {
-	// Ref to non-existent object number resolves to null.
+// §7.3.10: a reference to an object that does not exist, or to another
+// generation of one, is null.
+func TestResolveToNull(t *testing.T) {
 	tbl := newTable(nil, 0)
-
-	obj, err := tbl.Resolve(cos.Ref{Num: 999})
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	if obj != nil {
-		t.Errorf("missing ref resolved to %v, want nil", obj)
-	}
-}
-
-func TestResolveGenerationMismatch(t *testing.T) {
-	tbl := newTable(nil, 0)
-	// kind=1 with gen=2, but requesting gen=5.
 	tbl.entries[1] = entry{kind: 1, a: 0, b: 2}
 
-	obj, err := tbl.Resolve(cos.Ref{Num: 1, Gen: 5})
-	if err != nil {
-		t.Fatal(err)
+	for _, ref := range []cos.Ref{{Num: 999}, {Num: 1, Gen: 5}} {
+		if obj, err := tbl.Resolve(ref); err != nil || obj != nil {
+			t.Errorf("%v resolved to %v, %v", ref, obj, err)
+		}
 	}
+}
 
-	if obj != nil {
-		t.Errorf("gen mismatch should resolve to nil, got %v", obj)
+// Open names the failure when startxref points exactly at the end of the
+// file. The offset is the 34 bytes the file holds.
+func TestOpenRejectsStartxrefAtTheEnd(t *testing.T) {
+	data := "%PDF-1.7\nhello\nstartxref\n34\n%%EOF\n"
+
+	if _, err := Open(strings.NewReader(data), int64(len(data))); err == nil || !strings.Contains(err.Error(), "outside") {
+		t.Errorf("Open: %v", err)
 	}
 }
 

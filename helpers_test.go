@@ -2,12 +2,14 @@ package main
 
 import (
 	"crypto/md5"
+	"encoding/json"
 	"flag"
 	"fmt"
 	"io"
 	"net"
 	"net/http"
 	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"syscall"
@@ -29,6 +31,32 @@ func freeAddr(t *testing.T) string {
 	return l.Addr().String()
 }
 
+// serveConfig writes a config that serves an empty library over 9P, OPDS and
+// kosync, as user "u" with password "p".
+func serveConfig(t *testing.T) (cfg, root, ninep, web string) {
+	dir := t.TempDir()
+	root, ninep, web = filepath.Join(dir, "lib"), freeAddr(t), freeAddr(t)
+	cfg = filepath.Join(dir, "config.toml")
+	epubtest.Write(t, cfg, fmt.Appendf(nil, `
+[library]
+root = %q
+[server]
+listen = %q
+[http]
+listen = %q
+[opds]
+enable = true
+[kosync]
+enable = true
+username = "u"
+password = "p"
+[log]
+level = "error"
+`, root, ninep, web))
+
+	return cfg, root, ninep, web
+}
+
 // start runs main until the returned stop sends SIGINT.
 func start(t *testing.T, cfg, addr string) (ninePClient, func()) {
 	t.Helper()
@@ -39,25 +67,7 @@ func start(t *testing.T, cfg, addr string) (ninePClient, func()) {
 
 	go func() { main(); close(done) }()
 
-	conn, fsys := attach(t, addr)
-
-	return ninePClient{t, fsys}, func() {
-		conn.Close()
-
-		epubtest.Must(t, syscall.Kill(os.Getpid(), syscall.SIGINT))
-
-		select {
-		case <-done:
-		case <-time.After(10 * time.Second):
-			t.Fatal("did not stop on SIGINT")
-		}
-	}
-}
-
-// attach dials addr until the server is up, then attaches.
-func attach(t *testing.T, addr string) (*client.Conn, *client.Fsys) {
-	t.Helper()
-
+	// Dial until the server is up.
 	var (
 		conn *client.Conn
 		err  error
@@ -71,14 +81,22 @@ func attach(t *testing.T, addr string) (*client.Conn, *client.Fsys) {
 		time.Sleep(20 * time.Millisecond)
 	}
 
-	if err != nil {
-		t.Fatal(err)
-	}
+	epubtest.Must(t, err)
 
 	fsys, err := conn.Attach(nil, "glenda", "")
 	epubtest.Must(t, err)
 
-	return conn, fsys
+	return ninePClient{t, fsys}, func() {
+		conn.Close()
+
+		epubtest.Must(t, syscall.Kill(os.Getpid(), syscall.SIGINT))
+
+		select {
+		case <-done:
+		case <-time.After(10 * time.Second):
+			t.Fatal("did not stop on SIGINT")
+		}
+	}
 }
 
 type ninePClient struct {
@@ -169,6 +187,28 @@ func (p ninePClient) ls(name string) []string {
 	slices.Sort(out)
 
 	return out
+}
+
+// documentIDs reads the document IDs from the kosync sidecar of the one book
+// directory that bookDir, a glob pattern, matches.
+func documentIDs(t *testing.T, bookDir string) []string {
+	t.Helper()
+
+	sidecar, _ := filepath.Glob(filepath.Join(bookDir, ".sidecar", "kosync.json"))
+	if len(sidecar) != 1 {
+		t.Fatalf("kosync sidecars %q, want one", sidecar)
+	}
+
+	var state struct {
+		DocumentIDs []string `json:"document_ids"`
+	}
+
+	data, err := os.ReadFile(sidecar[0])
+	if err != nil || json.Unmarshal(data, &state) != nil {
+		t.Fatal("kosync sidecar:", err)
+	}
+
+	return state.DocumentIDs
 }
 
 func kosyncDo(t *testing.T, base, method, path, user, body string) (int, string) {

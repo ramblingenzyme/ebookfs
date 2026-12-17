@@ -50,6 +50,7 @@ func streamObj(dict string, data []byte) string {
 func pngRows(rows [][]byte, kinds []byte) []byte {
 	paeth := func(a, b, c byte) byte {
 		p := int(a) + int(b) - int(c)
+		abs := func(n int) int { return max(n, -n) }
 		pa, pb, pc := abs(p-int(a)), abs(p-int(b)), abs(p-int(c))
 
 		switch {
@@ -83,8 +84,6 @@ func pngRows(rows [][]byte, kinds []byte) []byte {
 
 	return out
 }
-
-func abs(n int) int { return max(n, -n) }
 
 func (d doc) bytes() []byte {
 	var b bytes.Buffer

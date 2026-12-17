@@ -82,53 +82,133 @@ func TestWriteFaults(t *testing.T) {
 	}
 }
 
-func TestWriteBadPath(t *testing.T) {
-	// CreateTemp fails when the directory doesn't exist.
-	err := atomicfs.Write("/nonexistent-dir-xyz/file.txt", ".tmp-*", []byte("x"))
-	if err == nil {
-		t.Fatal("Write to nonexistent dir succeeded")
+func TestFailsWithoutASource(t *testing.T) {
+	dir := t.TempDir()
+
+	if atomicfs.Write(filepath.Join(dir, "missing", "f"), ".tmp-*", []byte("x")) == nil {
+		t.Error("Write into a missing directory succeeded")
+	}
+
+	if atomicfs.Rename(filepath.Join(dir, "nope"), filepath.Join(dir, "x")) == nil {
+		t.Error("Rename of a missing source succeeded")
 	}
 }
 
-func TestRenameBadSrc(t *testing.T) {
-	dir := t.TempDir()
-
-	err := atomicfs.Rename(filepath.Join(dir, "nope"), filepath.Join(dir, "x"))
-	if err == nil {
-		t.Fatal("Rename of nonexistent src succeeded")
-	}
-}
-
-func TestMkdirFault(t *testing.T) {
-	dir := t.TempDir()
-	target := filepath.Join(dir, "sub")
-
+func TestMkdirFaultLeavesNoDirectory(t *testing.T) {
 	atomicfs.Fault = alwaysFault
 	defer func() { atomicfs.Fault = nil }()
 
-	err := atomicfs.Mkdir(target, 0o755)
-	if err == nil {
-		t.Fatal("Mkdir succeeded under fault")
-	}
+	for name, tc := range map[string]struct {
+		mkdir func(string, os.FileMode) error
+		path  string
+	}{
+		"Mkdir":    {atomicfs.Mkdir, "sub"},
+		"MkdirAll": {atomicfs.MkdirAll, filepath.Join("a", "b", "c")},
+	} {
+		target := filepath.Join(t.TempDir(), tc.path)
+		if tc.mkdir(target, 0o755) == nil {
+			t.Errorf("%s succeeded under a fault", name)
+		}
 
-	if _, err := os.Stat(target); !errors.Is(err, os.ErrNotExist) {
-		t.Errorf("directory was created despite fault")
+		if _, err := os.Stat(target); !errors.Is(err, os.ErrNotExist) {
+			t.Errorf("%s created the directory despite the fault", name)
+		}
 	}
 }
 
-func TestMkdirAllFault(t *testing.T) {
-	dir := t.TempDir()
-	target := filepath.Join(dir, "a", "b", "c")
+// The rename has happened by the time a parent is synced, so a failed sync is
+// logged. Returning it would tell the caller nothing moved.
+func TestRenameSucceedsWhenADirectorySyncFails(t *testing.T) {
+	// Step 1 precedes the rename, step 2 syncs the destination's parent and
+	// step 3 the source's.
+	for _, step := range []int{2, 3} {
+		dir := t.TempDir()
+		src, dst := filepath.Join(dir, "a", "f"), filepath.Join(dir, "b", "f")
 
-	atomicfs.Fault = alwaysFault
+		for _, d := range []string{filepath.Dir(src), filepath.Dir(dst)} {
+			if err := os.Mkdir(d, 0o755); err != nil {
+				t.Fatal(err)
+			}
+		}
+
+		if err := os.WriteFile(src, nil, 0o644); err != nil {
+			t.Fatal(err)
+		}
+
+		atomicfs.Fault = faultAt(step)
+		err := atomicfs.Rename(src, dst)
+		atomicfs.Fault = nil
+
+		if _, statErr := os.Stat(dst); err != nil || statErr != nil {
+			t.Errorf("sync %d failing: Rename %v, destination %v", step, err, statErr)
+		}
+	}
+}
+
+// Rename syncs only the directory it lands in, so MkdirAll syncs the parent of
+// every directory it creates.
+func TestMkdirAllSyncsTheParentOfEachNewDirectory(t *testing.T) {
+	dir := t.TempDir()
+
+	calls := 0
+	atomicfs.Fault = func() error { calls++; return nil }
+
 	defer func() { atomicfs.Fault = nil }()
 
-	err := atomicfs.MkdirAll(target, 0o755)
-	if err == nil {
-		t.Fatal("MkdirAll succeeded under fault")
+	// One call guards the mkdir, then one per sync.
+	for _, c := range []struct {
+		path string
+		want int
+	}{
+		{filepath.Join(dir, "a", "b", "c"), 4},
+		{filepath.Join(dir, "a", "b"), 1},
+	} {
+		calls = 0
+		if err := atomicfs.MkdirAll(c.path, 0o755); err != nil || calls != c.want {
+			t.Errorf("MkdirAll(%s): %v, %d fault calls, want %d", c.path, err, calls, c.want)
+		}
+	}
+}
+
+// Once path is in the trash the removal has happened, so a trashed copy that
+// cannot be deleted still reports success and waits for the next sweep.
+func TestRemoveAllSucceedsWhenTheTrashedCopyStays(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root ignores directory permissions")
 	}
 
-	if _, err := os.Stat(target); !errors.Is(err, os.ErrNotExist) {
-		t.Errorf("directory was created despite fault")
+	dir := t.TempDir()
+	path, trash := filepath.Join(dir, "book"), filepath.Join(dir, "trash")
+	locked := filepath.Join(path, "locked")
+
+	if err := os.MkdirAll(locked, 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := os.WriteFile(filepath.Join(locked, "f"), nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := os.Chmod(locked, 0o500); err != nil {
+		t.Fatal(err)
+	}
+
+	t.Cleanup(func() {
+		left, _ := filepath.Glob(filepath.Join(trash, "*", "book", "locked"))
+		for _, d := range left {
+			os.Chmod(d, 0o755) //nolint:errcheck // best effort, so TempDir can clean up
+		}
+	})
+
+	if err := atomicfs.RemoveAll(path, trash); err != nil {
+		t.Fatal(err)
+	}
+
+	if _, err := os.Stat(path); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("path still there: %v", err)
+	}
+
+	if left, _ := filepath.Glob(filepath.Join(trash, "*", "book")); len(left) != 1 {
+		t.Errorf("trash holds %v, want the undeletable copy", left)
 	}
 }

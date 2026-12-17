@@ -64,13 +64,30 @@ func TestMalformedPDFErrors(t *testing.T) {
 			want: pdf.ErrNotPDF,
 			msg:  "cross-reference entry type",
 		},
+		"encrypted inline": {
+			data: doc{objs: objects("", "", nil), trailer: "/Encrypt<<>>"}.bytes(),
+			want: pdf.ErrEncrypted,
+		},
+		"no catalog": {
+			data: doc{objs: []string{"5"}}.bytes(),
+			want: pdf.ErrNotPDF,
+		},
+		"xref stream with an odd Index": {
+			data: func() []byte {
+				var b strings.Builder
+				b.WriteString("%PDF-1.7\n1 0 obj\n<</Type/Catalog/Pages 2 0 R>>\nendobj\n2 0 obj\n<</Type/Pages/Kids[]/Count 0>>\nendobj\n")
+				xrefOff := len(b.String())
+				fmt.Fprintf(&b, "3 0 obj\n<</Type/XRef/Size 3/W[1 4 2]/Index[0 3 1]/Root 1 0 R/Length 21>>\nstream\n%s\nendstream\nendobj\n", make([]byte, 21))
+				fmt.Fprintf(&b, "startxref\n%d\n%%%%EOF\n", xrefOff)
+
+				return []byte(b.String())
+			}(),
+			want: pdf.ErrNotPDF,
+			msg:  "cross-reference stream Index",
+		},
 		"encrypted": {
 			data: doc{objs: objects("/Encrypt 4 0 R", "", nil), trailer: "/Encrypt 4 0 R"}.bytes(),
 			want: pdf.ErrEncrypted,
-		},
-		"bad object offset": {
-			data: doc{objs: []string{"<</Type/Catalog/Pages 2 0 R>>", "<</Type/Pages/Kids[]/Count 0>>"}, trailer: "/Root 1 0 R"}.bytes(),
-			// A valid doc, now corrupt the xref offset.
 		},
 		"section loop": {
 			data: func() []byte {
@@ -95,10 +112,6 @@ func TestMalformedPDFErrors(t *testing.T) {
 			}(),
 			want: pdf.ErrNotPDF,
 			msg:  "nested deeper",
-		},
-		"bad number": {
-			data: []byte("%PDF-1.7\n1 0 obj\n<</Type/Catalog/Pages 2 0 R>>\nendobj\n2 0 obj\n<</Type/Pages/Kids[xy]/Count 0>>\nendobj\nxref\n0 3\n0000000000 65535 f \n0000000009 00000 n \n0000000061 00000 n \ntrailer\n<</Size 3/Root 1 0 R>>\nstartxref\n113\n%%EOF\n"),
-			// "xy" is not a valid object start; scanner tries keywordObject which fails.
 		},
 		"stream no endstream": {
 			data: func() []byte {
@@ -176,10 +189,6 @@ func TestMalformedPDFErrors(t *testing.T) {
 		},
 	} {
 		t.Run(name, func(t *testing.T) {
-			if tc.want == nil {
-				t.Skip("no expected error")
-			}
-
 			p := write(t, tc.data)
 
 			_, err := pdf.Open(p)
@@ -284,97 +293,22 @@ func TestOpenSurvivesHostileNesting(t *testing.T) {
 	}
 }
 
-// A packet over the tag cap, or one that is not XML, is ignored, so the
-// dictionary's title stands.
+// A packet is refused past 1<<19 tags, counted as '<' bytes, or when it is
+// not XML. The dictionary's title then stands.
 func TestOpenIgnoresAnUnreadablePacket(t *testing.T) {
-	for name, props := range map[string]string{
-		"over the tag cap": strings.Repeat("<a/>", 1<<19),
-		"not XML":          "<a>",
+	title := "<dc:title>Packet</dc:title>"
+	room := 1<<19 - bytes.Count(packet(title), []byte("<"))
+
+	for _, tc := range []struct{ name, props, want string }{
+		{"at the tag cap", strings.Repeat("<a/>", room), "Packet"},
+		{"one past the tag cap", strings.Repeat("<a/>", room+1), "Title"},
+		{"not XML", "<a>", "Title"},
 	} {
-		t.Run(name, func(t *testing.T) {
-			xmp := packet("<dc:title>Packet</dc:title>" + props)
-			p := write(t, doc{objs: objects("", "/Title (Title)", xmp), trailer: "/Info 2 0 R"}.bytes())
+		p := write(t, doc{objs: objects("", "/Title (Title)", packet(title+tc.props)), trailer: "/Info 2 0 R"}.bytes())
 
-			if got := open(t, p).Title; got != "Title" {
-				t.Errorf("Title = %q, want the dictionary's", got)
-			}
-		})
-	}
-}
-
-func TestUnsupportedPredictor(t *testing.T) {
-	// Predictor 5 with default bpc=8 is unsupported. Open succeeds (XMP error
-	// is non-fatal), but Save refuses because of the packet error.
-	xmp := packet(`<dc:title><rdf:Alt><rdf:li xml:lang="x-default">X</rdf:li></rdf:Alt></dc:title>`)
-	objs := append(objects("/Metadata 4 0 R", "", nil),
-		streamObj("/Type/Metadata/Subtype/XML/Filter/FlateDecode"+
-			"/DecodeParms<</Predictor 5/Columns 4>>", deflate(xmp)))
-	p := write(t, doc{objs: objs, trailer: "/Info 2 0 R"}.bytes())
-
-	b := open(t, p)
-	b.Title = "Y"
-
-	if err := b.Save(); err == nil {
-		t.Error("save succeeded with unsupported predictor")
-	}
-}
-
-func TestFilterSkipsNonName(t *testing.T) {
-	// Filter array with a non-name entry: that entry is skipped.
-	// The Flate entry still works.
-	xmp := packet(`<dc:title><rdf:Alt><rdf:li xml:lang="x-default">Skip</rdf:li></rdf:Alt></dc:title>`)
-	compressed := deflate(xmp)
-
-	objs := append(objects("/Metadata 4 0 R", "", nil),
-		streamObj("/Type/Metadata/Subtype/XML/Filter[5/FlateDecode]", compressed))
-	p := write(t, doc{objs: objs, trailer: "/Info 2 0 R"}.bytes())
-	b := open(t, p)
-
-	if b.Title != "Skip" {
-		t.Errorf("non-name filter: title=%q", b.Title)
-	}
-}
-
-func TestOddIndexLength(t *testing.T) {
-	var b bytes.Buffer
-	b.WriteString("%PDF-1.7\n")
-	b.WriteString("1 0 obj\n<</Type/Catalog/Pages 2 0 R>>\nendobj\n")
-	b.WriteString("2 0 obj\n<</Type/Pages/Kids[]/Count 0>>\nendobj\n")
-	xrefOff := b.Len()
-
-	data := make([]byte, 3*7)
-	dict := fmt.Sprintf("<</Type/XRef/Size 3/W[1 4 2]/Index[0 3 1]/Root 1 0 R/Length %d>>", len(data))
-	fmt.Fprintf(&b, "3 0 obj\n%s\nstream\n", dict)
-	b.Write(data)
-	b.WriteString("\nendstream\nendobj\n")
-	fmt.Fprintf(&b, "startxref\n%d\n%%%%EOF\n", xrefOff)
-
-	p := write(t, b.Bytes())
-
-	_, err := pdf.OpenFile(p)
-	if err == nil {
-		t.Error("odd Index accepted")
-	}
-}
-
-func TestXrefBadKind(t *testing.T) {
-	var b bytes.Buffer
-	b.WriteString("%PDF-1.7\n")
-	b.WriteString("1 0 obj\n<</Type/Catalog/Pages 2 0 R>>\nendobj\n")
-	b.WriteString("2 0 obj\n<</Type/Pages/Kids[]/Count 0>>\nendobj\n")
-	xrefOff := b.Len()
-
-	fmt.Fprintf(&b, "xref\n0 3\n")
-	b.WriteString("0000000000 65535 f \n")
-	b.WriteString("0000000009 00000 n \n")
-	b.WriteString("0000000080 00000 x \n")
-	fmt.Fprintf(&b, "trailer\n<</Size 3/Root 1 0 R>>\nstartxref\n%d\n%%%%EOF\n", xrefOff)
-
-	p := write(t, b.Bytes())
-
-	_, err := pdf.OpenFile(p)
-	if err == nil {
-		t.Error("bad xref kind accepted")
+		if got := open(t, p).Title; got != tc.want {
+			t.Errorf("%s: Title = %q, want %q", tc.name, got, tc.want)
+		}
 	}
 }
 
@@ -393,22 +327,6 @@ func TestUpdateNoTrailingNewline(t *testing.T) {
 	}
 }
 
-func TestParamBounds(t *testing.T) {
-	// Columns=0 is invalid (param returns default when v <= 0).
-	// Columns=1<<16 is too large (param returns default when v >= 1<<16).
-	xmp := packet(`<dc:title><rdf:Alt><rdf:li xml:lang="x-default">PB</rdf:li></rdf:Alt></dc:title>`)
-	compressed := deflate(xmp)
-
-	objs := append(objects("/Metadata 4 0 R", "", nil),
-		streamObj("/Type/Metadata/Subtype/XML/Filter/FlateDecode"+
-			"/DecodeParms<</Predictor 12/Columns 0/Colors 100000>>", compressed))
-	p := write(t, doc{objs: objs, trailer: "/Info 2 0 R"}.bytes())
-	// Predictor 12 with Columns=0 (defaults to 1) and huge Colors (defaults to 1):
-	// row = min((1*8*1+7)/8, len) = 1. Each byte is filtered individually.
-	// Should not panic; might produce wrong title. Just verify no crash.
-	_, _ = pdf.Open(p)
-}
-
 func TestInflatePartialDecodes(t *testing.T) {
 	// A truncated deflate stream: inflate returns what it decoded before EOF.
 	// The guard: `if err != nil && len(out) == 0` → only fails if nothing decoded.
@@ -425,166 +343,6 @@ func TestInflatePartialDecodes(t *testing.T) {
 	_, err := pdf.Open(p)
 	if err != nil && !strings.Contains(err.Error(), "xmp") && !strings.Contains(err.Error(), "malformed") {
 		t.Errorf("unexpected error: %v", err)
-	}
-}
-
-// A packet is refused past 1<<19 tags, counted as '<' bytes. The packets
-// here sit one under and one over.
-func TestXMPTagCapBoundary(t *testing.T) {
-	limit := 1 << 19
-
-	// Build a skeleton with exactly limit-1 "<" chars.
-	base := `<?xpacket begin="\uFEFF" id="W5M0MpCehiHzreSzNTczkc9d"?>
-<x:xmpmeta xmlns:x="adobe:ns:meta/"><rdf:RDF xmlns:rdf="http://www.w3.org/1999-02-22-rdf-syntax-ns#"><rdf:Description rdf:about=""></rdf:Description></rdf:RDF></x:xmpmeta><?xpacket end="w"?>`
-	baseOpen := strings.Count(base, "<")
-
-	// Fill with <x/> elements (each adds one "<") up to the limit.
-	n := limit - baseOpen
-	filler := strings.Repeat("<x/>", n)
-	p := write(t, doc{objs: objects("", "", nil), trailer: "/Info 2 0 R"}.bytes())
-
-	// Write at exactly the limit.
-	cut := strings.Index(base, "</rdf:Description>")
-	data := base[:cut] + filler + base[cut:]
-	objs := append(objects("/Metadata 4 0 R", "", nil), streamObj("/Type/Metadata/Subtype/XML", []byte(data)))
-	q := write(t, doc{objs: objs, trailer: "/Info 2 0 R"}.bytes())
-	_, err := pdf.Open(q)
-
-	if err != nil && strings.Contains(err.Error(), "tags") {
-		t.Errorf("at limit rejected: count=%d err=%v", baseOpen+2*n, err)
-	}
-
-	_ = p
-}
-
-// The cross-reference stream puts object 2 at index 0 of stream 4, which holds
-// only object 3.
-func TestObjStmWrongIndex(t *testing.T) {
-	head := "3 0 "
-	data := head + "some object content"
-	objs := []string{
-		"<</Type/Catalog/Pages 2 0 R>>",
-		"<</Type/Pages/Kids[]/Count 0>>",
-		"<</Title(T)>>",
-		streamObj("/Type/ObjStm/N 1/First "+fmt.Sprint(len(head))+"/Filter/FlateDecode",
-			deflate([]byte(data))),
-	}
-
-	// Xref stream: object 2 is type 2 (compressed), stream=4, index=0.
-	// But object 4's header says (3, offset) not (2, offset).
-	var b bytes.Buffer
-	b.WriteString("%PDF-1.7\n")
-
-	offs := make([]int, len(objs))
-	for i, o := range objs {
-		offs[i] = b.Len()
-		fmt.Fprintf(&b, "%d 0 obj\n%s\nendobj\n", i+1, o)
-	}
-
-	xrefOff := b.Len()
-
-	type e struct{ kind, off, stmIdx int }
-
-	entries := []e{{1, offs[0], 0}, {1, offs[1], 0}, {2, 4, 0}} // obj 2 → stream 4, index 0
-
-	var rows []byte
-
-	for i, ent := range entries {
-		num := i + 1
-		if num == 3 {
-			num = 2 // override: this entry IS object 2
-		}
-
-		_ = num
-
-		rows = append(rows, byte(ent.kind))
-		rows = append(rows, byte(ent.off>>24), byte(ent.off>>16), byte(ent.off>>8), byte(ent.off))
-		rows = append(rows, byte(ent.stmIdx>>8), byte(ent.stmIdx))
-	}
-
-	dict := fmt.Sprintf("<</Type/XRef/Size 5/W[1 4 2]/Root 1 0 R/Info 3 0 R/Length %d>>", len(rows))
-	fmt.Fprintf(&b, "5 0 obj\n%s\nstream\n", dict)
-	b.Write(rows)
-	b.WriteString("\nendstream\nendobj\n")
-	fmt.Fprintf(&b, "startxref\n%d\n%%%%EOF\n", xrefOff)
-
-	// Object 4 holds object 3 at index 0, but xref says object 2 is at index 0.
-	// The mismatch should give "object 2 is not at index 0".
-	p := write(t, b.Bytes())
-
-	_, err := pdf.Open(p)
-	if err != nil {
-		if !strings.Contains(err.Error(), "not at index") && !strings.Contains(err.Error(), "malformed") {
-			t.Logf("open error (may be earlier): %v", err)
-		}
-	}
-}
-
-// Object 5 is compressed in object stream 5, so decoding it needs itself.
-func TestObjStmSelfDecode(t *testing.T) {
-	var b bytes.Buffer
-	b.WriteString("%PDF-1.7\n")
-	catalogOff := b.Len()
-	b.WriteString("1 0 obj\n<</Type/Catalog/Pages 2 0 R>>\nendobj\n")
-	pagesOff := b.Len()
-	b.WriteString("2 0 obj\n<</Type/Pages/Kids[]/Count 0>>\nendobj\n")
-	xrefOff := b.Len()
-
-	// Xref says object 5 is compressed in stream 5.
-	type e struct{ kind, a, b int }
-
-	entries := []e{{0, 0, 65535}, {1, catalogOff, 0}, {1, pagesOff, 0}, {2, 5, 0}, {2, 5, 0}}
-
-	var rows []byte
-
-	for _, ent := range entries {
-		rows = append(rows, byte(ent.kind))
-		rows = append(rows, byte(ent.a>>24), byte(ent.a>>16), byte(ent.a>>8), byte(ent.a))
-		rows = append(rows, byte(ent.b>>8), byte(ent.b))
-	}
-
-	dict := fmt.Sprintf("<</Type/XRef/Size 5/W[1 4 2]/Root 1 0 R/Length %d>>", len(rows))
-	fmt.Fprintf(&b, "3 0 obj\n%s\nstream\n", dict)
-	b.Write(rows)
-	b.WriteString("\nendstream\nendobj\n")
-	fmt.Fprintf(&b, "startxref\n%d\n%%%%EOF\n", xrefOff)
-
-	p := write(t, b.Bytes())
-	// No catalog → resolve 1 0 R which points to pages → should not hit objstm
-	// since we didn't define stream 5 at all. This just ensures no panic/hang.
-	_, _ = pdf.Open(p)
-}
-
-func TestOpenRejects(t *testing.T) {
-	enc := write(t, doc{objs: objects("", "", nil), trailer: "/Encrypt<<>>"}.bytes())
-	if _, err := pdf.Open(enc); !errors.Is(err, pdf.ErrEncrypted) {
-		t.Fatal(err)
-	}
-
-	f, err := pdf.OpenFile(enc)
-	epubtest.Must(t, err)
-
-	if f.Close() != nil || !f.Closed() || f.Close() == nil {
-		t.Error("Close")
-	}
-
-	if _, err := f.ReadAt(make([]byte, 1), 0); err == nil {
-		t.Error("ReadAt after Close")
-	}
-
-	loop := doc{objs: objects("", "", nil)}.bytes()
-	loop = bytes.Replace(loop, []byte("trailer\n<<"), []byte("trailer\n<</Prev "+fmt.Sprint(bytes.Index(loop, []byte("xref\n")))), 1)
-
-	for name, data := range map[string][]byte{
-		"not pdf":    []byte("hello"),
-		"no xref":    []byte("%PDF-1.7\n%%EOF\n"),
-		"bad offset": bytes.Replace(doc{objs: objects("", "", nil)}.bytes(), []byte("startxref\n"), []byte("startxref\n9"), 1),
-		"prev loop":  loop,
-		"no catalog": doc{objs: []string{"5"}}.bytes(),
-	} {
-		if _, err := pdf.Open(write(t, data)); err == nil {
-			t.Errorf("%s: opened", name)
-		}
 	}
 }
 

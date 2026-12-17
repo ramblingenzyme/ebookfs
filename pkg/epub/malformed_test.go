@@ -23,13 +23,15 @@ func TestOpenRejects(t *testing.T) {
 		data []byte
 		want error
 	}{
-		"not zip":          {[]byte("plain"), epub.ErrNotEpub},
-		"no mimetype":      {epubtest.Bytes("", map[string]string{"mimetype": ""}), epub.ErrNotEpub},
-		"wrong mimetype":   {epubtest.Bytes("", map[string]string{"mimetype": "application/zip"}), epub.ErrNotEpub},
-		"no container":     {epubtest.Bytes("", map[string]string{"META-INF/container.xml": ""}), epub.ErrContainer},
-		"no rootfile":      {epubtest.Bytes("", map[string]string{"META-INF/container.xml": container("")}), epub.ErrNoRootfile},
-		"missing rootfile": {epubtest.Bytes("", map[string]string{"META-INF/container.xml": container(`<rootfile full-path="nope.opf" media-type="application/oebps-package+xml"/>`)}), epub.ErrRootfileMissing},
-		"bad package":      {epubtest.Bytes("<package", nil), nil},
+		"not zip":             {[]byte("plain"), epub.ErrNotEpub},
+		"garbage zip":         {[]byte("PK\x03\x04garbage"), epub.ErrNotEpub},
+		"no package rootfile": {epubtest.Bytes("", map[string]string{"META-INF/container.xml": container(`<rootfile full-path="OEBPS/content.opf" media-type="application/x-something-else"/>`)}), epub.ErrNoRootfile},
+		"no mimetype":         {epubtest.Bytes("", map[string]string{"mimetype": ""}), epub.ErrNotEpub},
+		"wrong mimetype":      {epubtest.Bytes("", map[string]string{"mimetype": "application/zip"}), epub.ErrNotEpub},
+		"no container":        {epubtest.Bytes("", map[string]string{"META-INF/container.xml": ""}), epub.ErrContainer},
+		"no rootfile":         {epubtest.Bytes("", map[string]string{"META-INF/container.xml": container("")}), epub.ErrNoRootfile},
+		"missing rootfile":    {epubtest.Bytes("", map[string]string{"META-INF/container.xml": container(`<rootfile full-path="nope.opf" media-type="application/oebps-package+xml"/>`)}), epub.ErrRootfileMissing},
+		"bad package":         {epubtest.Bytes("<package", nil), nil},
 	} {
 		t.Run(name, func(t *testing.T) {
 			p := filepath.Join(t.TempDir(), "b.epub")
@@ -74,8 +76,9 @@ func TestOpenPicksFirstExistingRootfile(t *testing.T) {
 	}
 }
 
-// An entry's declared size is whatever the file claims, so the caps apply to
-// that claim before anything is decompressed.
+// An entry is capped at 32 MiB and the package document at 16 MiB. A declared
+// size is whatever the file claims, so the caps apply to that claim before
+// anything is decompressed.
 func TestSizeCaps(t *testing.T) {
 	lie := func(raw []byte, name string, size uint64) []byte {
 		src, _ := zip.NewReader(bytes.NewReader(raw), int64(len(raw)))
@@ -106,39 +109,37 @@ func TestSizeCaps(t *testing.T) {
 
 		return buf.Bytes()
 	}
-	dir := t.TempDir()
 	raw := epubtest.Bytes(epubtest.Simple("T"), nil)
 
-	epubtest.Write(t, filepath.Join(dir, "cover.epub"), lie(raw, "OEBPS/cover.png", 64<<20))
+	for _, tc := range []struct {
+		entry string
+		size  uint64
+		over  bool
+	}{
+		{"OEBPS/cover.png", 32 << 20, false},
+		{"OEBPS/cover.png", 32<<20 + 1, true},
+		{"OEBPS/content.opf", 16 << 20, false},
+		{"OEBPS/content.opf", 16<<20 + 1, true},
+	} {
+		p := filepath.Join(t.TempDir(), "b.epub")
+		epubtest.Write(t, p, lie(raw, tc.entry, tc.size))
 
-	b, err := epub.Open(filepath.Join(dir, "cover.epub"))
-	epubtest.Must(t, err)
+		b, err := epub.Open(p)
+		if err == nil {
+			_, err = b.Cover()
+			b.Close()
+		}
 
-	if _, err := b.Cover(); err == nil {
-		t.Error("oversized cover decompressed")
+		if got := errors.Is(err, epub.ErrTooLarge); got != tc.over {
+			t.Errorf("%s declaring %d bytes: %v", tc.entry, tc.size, err)
+		}
 	}
 
-	b.Close()
-
-	epubtest.Write(t, filepath.Join(dir, "opf.epub"), lie(raw, "OEBPS/content.opf", 20<<20))
-
-	if _, err := epub.Open(filepath.Join(dir, "opf.epub")); err == nil {
-		t.Error("oversized package document opened")
-	}
-}
-
-// An NCX that will not parse is left stale rather than blocking the edit; the
-// package document is the one that counts.
-func TestSaveSkipsBrokenNCX(t *testing.T) {
-	p := filepath.Join(t.TempDir(), "b.epub")
-	epubtest.Write(t, p, epubtest.Bytes(epubtest.Simple("T", "A"), map[string]string{"OEBPS/toc.ncx": "<ncx"}))
-
-	b, _ := epub.Open(p)
-	defer b.Close()
-
-	b.Title = "New"
-	if err := b.Save(); err != nil || b.Title != "New" {
-		t.Fatal(err)
+	// Open trims mimetype's padding, so without the cap this file opens after
+	// inflating every byte.
+	padded := "application/epub+zip" + strings.Repeat(" ", 32<<20+1)
+	if err := open(t, epubtest.Simple("T"), map[string]string{"mimetype": padded}); !errors.Is(err, epub.ErrTooLarge) {
+		t.Errorf("padded mimetype: %v", err)
 	}
 }
 
@@ -170,34 +171,14 @@ func TestCorruptionNeverPanics(t *testing.T) {
 	}
 }
 
-// The manifest still declares the NCX, but the archive lacks it.
-func TestTitleEditSavesWithoutTheDeclaredNCX(t *testing.T) {
-	b, _ := edit(t, "3.0", `<dc:title>Old</dc:title>`, map[string]string{"OEBPS/toc.ncx": ""},
-		func(b *epub.Book) { b.Title = "New" })
+// A broken or missing NCX is left as it is, and the edit still saves.
+func TestTitleEditSavesPastABadNCX(t *testing.T) {
+	for name, ncx := range map[string]string{"unparseable": "<ncx", "missing": ""} {
+		b, _ := edit(t, "3.0", `<dc:title>Old</dc:title><dc:creator>A</dc:creator>`, map[string]string{"OEBPS/toc.ncx": ncx}, func(b *epub.Book) { b.Title = "New" })
 
-	if b.Title != "New" {
-		t.Errorf("title = %q, want New", b.Title)
-	}
-}
-
-func TestOpenRejectsAContainerWithNoPackageRootfile(t *testing.T) {
-	container := `<container xmlns="urn:oasis:names:tc:opendocument:xmlns:container" version="1.0"><rootfiles>` +
-		`<rootfile full-path="OEBPS/content.opf" media-type="application/x-something-else"/></rootfiles></container>`
-
-	err := open(t, epubtest.Simple("T"), map[string]string{"META-INF/container.xml": container})
-	if !errors.Is(err, epub.ErrNoRootfile) {
-		t.Errorf("Open err = %v, want ErrNoRootfile", err)
-	}
-}
-
-// Open reads mimetype and trims its whitespace padding, so without the 32 MiB
-// entry cap this file opens after inflating every byte.
-func TestOpenRefusesAMimetypeOverTheCap(t *testing.T) {
-	padded := "application/epub+zip" + string(bytes.Repeat([]byte(" "), 32<<20+1))
-
-	err := open(t, epubtest.Simple("T"), map[string]string{"mimetype": padded})
-	if !errors.Is(err, epub.ErrTooLarge) {
-		t.Errorf("Open err = %v, want ErrTooLarge", err)
+		if b.Title != "New" {
+			t.Errorf("%s NCX: title = %q, want New", name, b.Title)
+		}
 	}
 }
 
@@ -259,129 +240,6 @@ func TestDuplicateZipEntry(t *testing.T) {
 
 	if opfs[1] != "duplicate" {
 		t.Errorf("second entry changed: %q", opfs[1])
-	}
-}
-
-func TestMaxEntrySizeBoundary(t *testing.T) {
-	raw := epubtest.Bytes(epubtest.Simple("T"), nil)
-
-	for _, tc := range []struct {
-		name string
-		size uint64
-		fail bool
-	}{
-		{"exactly at limit", 32 << 20, false},
-		{"one over limit", (32 << 20) + 1, true},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			src, _ := zip.NewReader(bytes.NewReader(raw), int64(len(raw)))
-
-			var buf bytes.Buffer
-
-			zw := zip.NewWriter(&buf)
-
-			for _, f := range src.File {
-				h := f.FileHeader
-				if f.Name == "OEBPS/cover.png" {
-					h.UncompressedSize64 = tc.size
-				}
-
-				w, err := zw.CreateRaw(&h)
-				if err != nil {
-					t.Fatal(err)
-				}
-
-				r, _ := f.OpenRaw()
-				if _, err := io.Copy(w, r); err != nil {
-					t.Fatal(err)
-				}
-			}
-
-			zw.Close()
-
-			p := filepath.Join(t.TempDir(), "b.epub")
-			epubtest.Write(t, p, buf.Bytes())
-
-			b, err := epub.Open(p)
-			epubtest.Must(t, err)
-
-			defer b.Close()
-
-			_, err = b.Cover()
-			if tc.fail {
-				if err == nil || !strings.Contains(err.Error(), "over the") {
-					t.Errorf("expected size-limit rejection, got: %v", err)
-				}
-			} else if err != nil && strings.Contains(err.Error(), "over the") {
-				t.Errorf("entry at limit rejected by size check: %v", err)
-			}
-		})
-	}
-}
-
-func TestMaxPackageSizeBoundary(t *testing.T) {
-	raw := epubtest.Bytes(epubtest.Simple("T"), nil)
-
-	for _, tc := range []struct {
-		name string
-		size uint64
-		fail bool
-	}{
-		{"exactly at limit", 16 << 20, false},
-		{"one over limit", (16 << 20) + 1, true},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			src, _ := zip.NewReader(bytes.NewReader(raw), int64(len(raw)))
-
-			var buf bytes.Buffer
-
-			zw := zip.NewWriter(&buf)
-
-			for _, f := range src.File {
-				h := f.FileHeader
-				if f.Name == "OEBPS/content.opf" {
-					h.UncompressedSize64 = tc.size
-				}
-
-				w, err := zw.CreateRaw(&h)
-				if err != nil {
-					t.Fatal(err)
-				}
-
-				r, _ := f.OpenRaw()
-				if _, err := io.Copy(w, r); err != nil {
-					t.Fatal(err)
-				}
-			}
-
-			zw.Close()
-
-			p := filepath.Join(t.TempDir(), "b.epub")
-			epubtest.Write(t, p, buf.Bytes())
-
-			_, err := epub.Open(p)
-			if tc.fail {
-				if err == nil || !strings.Contains(err.Error(), "over the") {
-					t.Errorf("expected package-size rejection, got: %v", err)
-				}
-			} else if err != nil && strings.Contains(err.Error(), "over the") {
-				t.Errorf("package at limit rejected by size check: %v", err)
-			}
-		})
-	}
-}
-
-func TestNotEpubWrapping(t *testing.T) {
-	p := filepath.Join(t.TempDir(), "b.epub")
-	epubtest.Write(t, p, []byte("PK\x03\x04garbage"))
-
-	_, err := epub.Open(p)
-	if err == nil {
-		t.Fatal("no error on garbage zip")
-	}
-
-	if !strings.Contains(err.Error(), "not a valid epub") {
-		t.Errorf("garbage zip not wrapped in ErrNotEpub: %v", err)
 	}
 }
 

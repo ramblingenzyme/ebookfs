@@ -595,16 +595,7 @@ func testOPDS(t *testing.T, base string) {
 }
 
 func emmaDoc(t *testing.T, root string) string {
-	var state struct {
-		DocumentIDs []string `json:"document_ids"`
-	}
-
-	data, err := os.ReadFile(filepath.Join(root, "J. Austen", "Emma (2)", ".sidecar", "kosync.json"))
-	if err != nil || json.Unmarshal(data, &state) != nil {
-		t.Fatal("Emma's kosync sidecar:", err)
-	}
-
-	return state.DocumentIDs[0]
+	return documentIDs(t, filepath.Join(root, "J. Austen", "Emma (2)"))[0]
 }
 
 func testKOSync(t *testing.T, base, root string, p9 ninePClient) {
@@ -790,49 +781,14 @@ func TestExitStatus(t *testing.T) {
 
 // One book is edited over 9P, and each frontend has to see the edit.
 func TestEditsReachEveryFrontend(t *testing.T) {
-	dir := t.TempDir()
-	root := filepath.Join(dir, "lib")
-	ninep, web := freeAddr(t), freeAddr(t)
-	cfg := filepath.Join(dir, "config.toml")
-	epubtest.Write(t, cfg, fmt.Appendf(nil, `
-[library]
-root = %q
-[server]
-listen = %q
-[http]
-listen = %q
-[opds]
-enable = true
-[kosync]
-enable = true
-username = "u"
-password = "p"
-[log]
-level = "error"
-`, root, ninep, web))
+	cfg, root, ninep, web := serveConfig(t)
 
 	p9, stop := start(t, cfg, ninep)
 	defer stop()
 
 	epubtest.Must(t, p9.write("/inbox/new.epub", string(epubtest.Bytes(epubtest.Simple("Dune", "Frank Herbert"), nil)), true, true))
 
-	docIDs := func(t *testing.T) []string {
-		var state struct {
-			DocumentIDs []string `json:"document_ids"`
-		}
-
-		sidecar, _ := filepath.Glob(filepath.Join(root, "*", "Dune (1)", ".sidecar", "kosync.json"))
-		if len(sidecar) != 1 {
-			t.Fatalf("kosync sidecars = %q, want one", sidecar)
-		}
-
-		data, err := os.ReadFile(sidecar[0])
-		if err != nil || json.Unmarshal(data, &state) != nil {
-			t.Fatal("kosync sidecar:", err)
-		}
-
-		return state.DocumentIDs
-	}
+	docIDs := func(t *testing.T) []string { return documentIDs(t, filepath.Join(root, "*", "Dune (1)")) }
 
 	ids := docIDs(t)
 	if code, body := kosyncDo(t, "http://"+web, "PUT", "/syncs/progress", "u",
@@ -880,4 +836,218 @@ level = "error"
 			t.Errorf("search feed lacks the author:\n%s", body)
 		}
 	})
+}
+
+// Values reach the namespace verbatim, so each listing has to turn them into
+// names a client can walk, and skip the ones that name nothing.
+func TestListingsNameWhatTheyHold(t *testing.T) {
+	cfg, root, ninep, _ := serveConfig(t)
+	p9, stop := start(t, cfg, ninep)
+
+	books := []string{epubtest.Simple("Either/Or", "AC/DC")}
+	for i := 2; i <= 7; i++ {
+		books = append(books, epubtest.Simple(fmt.Sprint("R", i), "A"))
+	}
+
+	for _, b := range books {
+		epubtest.Must(t, p9.write("/inbox/new.epub", string(epubtest.Bytes(b, nil)), true, true))
+	}
+
+	// A slash in a value is one entry, and the value reads back as written.
+	if got := p9.read("/books/Either-Or/title"); got != "Either/Or\n" {
+		t.Errorf("title %q", got)
+	}
+
+	if got := p9.ls("/by-author/AC-DC"); !slices.Equal(got, []string{"Either-Or"}) {
+		t.Errorf("by-author/AC-DC %q", got)
+	}
+
+	// An author that names nothing joins no group.
+	epubtest.Must(t, p9.write("/books/R7/authors", "...\n", false, true))
+
+	if got := p9.ls("/by-author"); !slices.Equal(got, []string{"A", "AC-DC"}) {
+		t.Errorf("by-author %q", got)
+	}
+
+	// A query that fails to parse leaves the last results standing.
+	id := p9.clone()
+	epubtest.Must(t, p9.write("/search/"+id+"/ctl", "title:R2", false, true))
+
+	if p9.write("/search/"+id+"/ctl", "bogus:x", false, true) == nil {
+		t.Error("bad query accepted")
+	}
+
+	if got := p9.ls("/search/" + id + "/results"); !slices.Equal(got, []string{"R2"}) {
+		t.Errorf("results after a bad query %q", got)
+	}
+
+	stop()
+
+	// meta.toml is hand-editable, so it can file books in any order of date
+	// added, and carry a tag with a control character no epub can hold.
+	added := map[string]string{"R2": "2001", "R3": "2006", "R4": "2003", "R5": "2005", "R6": "2002", "R7": "2004", "Either-Or": "2000"}
+	for title, year := range added {
+		meta, _ := filepath.Glob(filepath.Join(root, "*", title+" (*)", "meta.toml"))
+		if len(meta) != 1 {
+			t.Fatalf("meta.toml for %s: %q", title, meta)
+		}
+
+		data, err := os.ReadFile(meta[0])
+		epubtest.Must(t, err)
+
+		data = regexp.MustCompile(`(?m)^date_added = .*$`).ReplaceAll(data, []byte("date_added = "+year+"-01-01T00:00:00Z"))
+		if title == "R3" {
+			data = append(data, "custom_tags = [\"sci\\u0001fi\", \"kept\"]\n"...)
+		}
+
+		epubtest.Write(t, meta[0], data)
+	}
+
+	p9, stop = start(t, cfg, ninep)
+	defer stop()
+
+	if got := p9.ls("/by-tag"); !slices.Equal(got, []string{"kept"}) {
+		t.Errorf("by-tag %q", got)
+	}
+
+	// recent/ holds the five newest, and the next newest fills a slot a delete
+	// frees.
+	if got := p9.ls("/recent"); !slices.Equal(got, []string{"R3", "R4", "R5", "R6", "R7"}) {
+		t.Errorf("recent %q", got)
+	}
+
+	epubtest.Must(t, p9.write("/ctl", "delete 3", false, true))
+
+	if got := p9.ls("/recent"); !slices.Equal(got, []string{"R2", "R4", "R5", "R6", "R7"}) {
+		t.Errorf("recent after a delete %q", got)
+	}
+}
+
+// A device keeps reaching its progress while the book is edited, while the
+// server restarts and when a delete fails, and loses it only when the book
+// goes.
+func TestKOSyncFollowsTheBook(t *testing.T) {
+	cfg, root, ninep, web := serveConfig(t)
+	p9, stop := start(t, cfg, ninep)
+
+	epubtest.Must(t, p9.write("/inbox/new.epub", string(epubtest.Bytes(epubtest.Simple("Dune", "Frank Herbert"), nil)), true, true))
+
+	doc := documentIDs(t, filepath.Join(root, "*", "Dune (1)"))[0]
+	put := func(doc string, pct float64, progress string) {
+		t.Helper()
+
+		body, _ := json.Marshal(map[string]any{"document": doc, "percentage": pct, "progress": progress, "device": "d"})
+		if code, resp := kosyncDo(t, "http://"+web, "PUT", "/syncs/progress", "u", string(body)); code != http.StatusOK {
+			t.Fatalf("PUT %s: %d %s", body, code, resp)
+		}
+	}
+	get := func(doc string) (p struct {
+		Percentage float64 `json:"percentage"`
+		Progress   string  `json:"progress"`
+	},
+	) {
+		t.Helper()
+
+		code, body := kosyncDo(t, "http://"+web, "GET", "/syncs/progress/"+doc, "u", "")
+		if code != http.StatusOK || json.Unmarshal([]byte(body), &p) != nil {
+			t.Fatalf("GET %s: %d %s", doc, code, body)
+		}
+
+		return p
+	}
+
+	// KOReader reads back exactly the position it sent.
+	for _, progress := range []string{"/body/DocFragment[12]/body/div/p[3]/text().42", "42", `a<b>&"c"é`} {
+		put(doc, 0.3, progress)
+
+		if got := get(doc).Progress; got != progress {
+			t.Errorf("progress %q came back as %q", progress, got)
+		}
+	}
+
+	var wg sync.WaitGroup
+	for i := range 10 {
+		wg.Go(func() { put(doc, 0.4+float64(i)/100, "p") })
+	}
+
+	wg.Wait()
+	put(doc, 0.5, "p")
+
+	// A title edit gives the file a new hash, and progress stays under both.
+	epubtest.Must(t, p9.write("/books/Dune/title", "Dune Revised\n", false, true))
+
+	dir := filepath.Join(root, "*", "Dune Revised (1)")
+	ids := documentIDs(t, dir)
+
+	if !slices.Contains(ids, doc) || len(ids) != 2 {
+		t.Fatalf("document IDs after a title edit %q, want %q and one more", ids, doc)
+	}
+
+	for _, id := range ids {
+		if got := get(id).Percentage; got != 0.5 {
+			t.Errorf("progress under %s: %v", id, got)
+		}
+	}
+
+	// A save to a lost sidecar writes its document IDs back, so a restart can
+	// map the book again.
+	sidecars, _ := filepath.Glob(filepath.Join(dir, ".sidecar", "kosync.json"))
+	epubtest.Must(t, os.Remove(sidecars[0]))
+	put(doc, 0.6, "p")
+
+	if got := documentIDs(t, dir); !slices.Contains(got, doc) {
+		t.Errorf("recreated sidecar holds %q, want %q", got, doc)
+	}
+
+	stop()
+
+	p9, stop = start(t, cfg, ninep)
+	defer stop()
+
+	if got := get(doc).Percentage; got != 0.6 {
+		t.Errorf("progress after a restart: %v", got)
+	}
+
+	// A delete that fails leaves the book, so the device still reaches it.
+	atomicfs.Fault = func() error { return errors.New("disk full") }
+	err := p9.write("/ctl", "delete 1", false, true)
+	atomicfs.Fault = nil
+
+	epubtest.Must(t, err)
+
+	if got := get(doc).Percentage; got != 0.6 || !slices.Contains(p9.ls("/books"), "Dune Revised") {
+		t.Errorf("after a failed delete: progress %v, books %q", got, p9.ls("/books"))
+	}
+
+	// Once the book goes, every ID it had is an unknown document, and a save to
+	// one stores nothing.
+	epubtest.Must(t, p9.write("/ctl", "delete 1", false, true))
+
+	for _, id := range ids {
+		put(id, 0.7, "p")
+
+		if got := get(id); got.Percentage != 0 || got.Progress != "" {
+			t.Errorf("%s after the delete: %+v", id, got)
+		}
+	}
+}
+
+// A generated name can collide with a book literally titled that way.
+func TestGeneratedNamesDoNotCollideWithTitles(t *testing.T) {
+	t.Skip("known gap, marked ponytail on disambiguatedName")
+
+	cfg, _, ninep, _ := serveConfig(t)
+	p9, stop := start(t, cfg, ninep)
+
+	defer stop()
+
+	// Book 3 is the second "Foo", so its generated name is the first book's
+	// title.
+	for _, b := range []string{epubtest.Simple("Foo (3)", "Bob"), epubtest.Simple("Foo", "Alice"), epubtest.Simple("Foo", "Carol")} {
+		epubtest.Must(t, p9.write("/inbox/new.epub", string(epubtest.Bytes(b, nil)), true, true))
+	}
+
+	if got := p9.ls("/books"); len(got) != 3 {
+		t.Errorf("books %q, want three entries", got)
+	}
 }

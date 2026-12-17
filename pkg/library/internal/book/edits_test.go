@@ -26,22 +26,17 @@ func TestHasBibEdits(t *testing.T) {
 }
 
 func TestValidationError(t *testing.T) {
-	ve := ValidationError{
-		{Field: "title", Message: "bad"},
-		{Field: "rating", Message: "worse"},
-	}
-	got := ve.Error()
-
-	if got != "title: bad; rating: worse" {
-		t.Errorf("Error() = %q", got)
-	}
-
-	if (ValidationError{}).Error() != "" {
-		t.Error("empty ValidationError.Error() not empty")
-	}
-
-	if (ValidationError{{Field: "x", Message: "y"}}).Error() != "x: y" {
-		t.Error("single-field ValidationError format wrong")
+	for _, tc := range []struct {
+		ve   ValidationError
+		want string
+	}{
+		{nil, ""},
+		{ValidationError{{Field: "x", Message: "y"}}, "x: y"},
+		{ValidationError{{Field: "title", Message: "bad"}, {Field: "rating", Message: "worse"}}, "title: bad; rating: worse"},
+	} {
+		if got := tc.ve.Error(); got != tc.want {
+			t.Errorf("Error() = %q, want %q", got, tc.want)
+		}
 	}
 }
 
@@ -67,50 +62,25 @@ func TestPathInfoIsUnobserved(t *testing.T) {
 func TestPathInfoEqual(t *testing.T) {
 	t1 := time.Date(2024, 1, 1, 0, 0, 0, 0, time.UTC)
 	t2 := t1.Add(time.Second)
-
 	a := PathInfo{Size: 100, Mtime: t1, MetaSize: 10, MetaMtime: t2}
-	b := a // copy
 
-	if !a.Equal(b) {
-		t.Error("identical should be equal")
-	}
+	for name, tc := range map[string]struct {
+		change func(*PathInfo)
+		equal  bool
+	}{
+		"identical":          {func(*PathInfo) {}, true},
+		"same instant, zone": {func(p *PathInfo) { p.Mtime = t1.In(time.FixedZone("EST", -5*3600)) }, true},
+		"Size":               {func(p *PathInfo) { p.Size++ }, false},
+		"Mtime":              {func(p *PathInfo) { p.Mtime = t2 }, false},
+		"MetaSize":           {func(p *PathInfo) { p.MetaSize++ }, false},
+		"MetaMtime":          {func(p *PathInfo) { p.MetaMtime = t1 }, false},
+	} {
+		b := a
+		tc.change(&b)
 
-	// Size difference.
-	b.Size = 101
-	if a.Equal(b) {
-		t.Error("size diff should not be equal")
-	}
-
-	// Mtime difference.
-	b = a
-	b.Mtime = t2
-
-	if a.Equal(b) {
-		t.Error("mtime diff should not be equal")
-	}
-
-	// MetaSize.
-	b = a
-	b.MetaSize = 11
-
-	if a.Equal(b) {
-		t.Error("metasize diff should not be equal")
-	}
-
-	// MetaMtime.
-	b = a
-	b.MetaMtime = t1
-
-	if a.Equal(b) {
-		t.Error("MetaMtime diff should not be equal")
-	}
-
-	// Equal via different clocks: same instant, different location.
-	b = a
-	b.Mtime = t1.In(time.FixedZone("EST", -5*3600))
-
-	if !a.Equal(b) {
-		t.Error("same instant different zone should be equal (Equal uses Time.Equal)")
+		if a.Equal(b) != tc.equal {
+			t.Errorf("%s: Equal = %v", name, !tc.equal)
+		}
 	}
 }
 

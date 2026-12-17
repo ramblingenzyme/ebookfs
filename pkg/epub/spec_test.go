@@ -3,6 +3,7 @@ package epub_test
 import (
 	"path/filepath"
 	"reflect"
+	"regexp"
 	"slices"
 	"strings"
 	"testing"
@@ -90,6 +91,71 @@ func TestSpecWhitespaceAndNonEmptyValues(t *testing.T) {
 	b, _ = edit(t, "3.0", `<dc:title> </dc:title><dc:title>Real</dc:title>`, nil, func(*epub.Book) {})
 	if b.Title != "Real" {
 		t.Errorf("title with empty first element %q", b.Title)
+	}
+	// XML 1.0 §3.3.3 turns a newline inside an attribute into a space without
+	// trimming, so a wrapped opf:role or rootfile media-type arrives padded.
+	container := `<container xmlns="urn:oasis:names:tc:opendocument:xmlns:container" version="1.0"><rootfiles>
+<rootfile full-path="OEBPS/content.opf" media-type="
+  application/oebps-package+xml
+"/></rootfiles></container>`
+
+	b, _ = edit(t, "2.0", `<dc:title>T</dc:title><dc:creator opf:role="
+ aut ">Lewis Carroll</dc:creator><dc:creator opf:role="ill">John Tenniel</dc:creator>`,
+		map[string]string{"META-INF/container.xml": container}, func(*epub.Book) {})
+	if !reflect.DeepEqual(b.Authors, []epub.Author{{Name: "Lewis Carroll"}}) {
+		t.Errorf("authors under a padded role %+v", b.Authors)
+	}
+
+	// A padded series is still the series, so a rename replaces it.
+	padded := `<dc:title>T</dc:title><meta property="belongs-to-collection" id="c">
+  Old
+</meta><meta refines="#c" property="collection-type">
+  series
+</meta><meta refines="#c" property="group-position">
+  2
+</meta>`
+
+	b, opf := edit(t, "3.0", padded, nil, func(b *epub.Book) { b.Series = &epub.Series{Name: "New", Index: b.Series.Index} })
+	if *b.Series != (epub.Series{Name: "New", Index: "2"}) || strings.Count(opf, "belongs-to-collection") != 1 {
+		t.Errorf("series %+v after renaming a padded one:\n%s", b.Series, opf)
+	}
+
+	// Collapsing is the only change allowed, so a slash stays. Adding an author
+	// makes Save write AC/DC back.
+	b, opf = edit(t, "3.0", `<dc:title>Either/Or</dc:title><dc:creator>AC/DC</dc:creator>`, nil, func(b *epub.Book) {
+		b.Authors = append(b.Authors, epub.Author{Name: "Bon Scott"})
+	})
+	if b.Title != "Either/Or" || !reflect.DeepEqual(b.Authors, []epub.Author{{Name: "AC/DC"}, {Name: "Bon Scott"}}) || !strings.Contains(opf, ">AC/DC<") {
+		t.Errorf("title %q, authors %+v:\n%s", b.Title, b.Authors, opf)
+	}
+}
+
+// EPUB 3.3 §5.3.6 makes refines "a path-relative-scheme-less-URL string,
+// optionally followed by U+0023 (#) and a URL-fragment string", so
+// refines="content.opf#c1" is conformant. D.3.6 gives file-as "Cardinality:
+// zero or one", so an edit replaces the path-qualified one.
+func TestSpecPathQualifiedRefines(t *testing.T) {
+	meta := `<dc:title id="t1">The Title</dc:title>
+<meta refines="content.opf#t1" property="file-as">Title, The</meta>
+<dc:creator id="c1">Lewis Carroll</dc:creator>
+<meta refines="content.opf#c1" property="role" scheme="marc:relators">aut</meta>
+<meta refines="content.opf#c1" property="file-as">Carroll, Lewis</meta>
+<dc:creator id="c2">John Tenniel</dc:creator>
+<meta refines="content.opf#c2" property="role" scheme="marc:relators">ill</meta>
+<meta property="belongs-to-collection" id="s">Alice</meta>
+<meta refines="content.opf#s" property="collection-type">series</meta>
+<meta refines="content.opf#s" property="group-position">2</meta>`
+
+	b, opf := edit(t, "3.0", meta, nil, func(b *epub.Book) { b.SortTitle = "New, The" })
+
+	// Tenniel would count as an author if his role refinement did not bind.
+	if !reflect.DeepEqual(b.Authors, []epub.Author{{Name: "Lewis Carroll", SortName: "Carroll, Lewis"}}) ||
+		b.SortTitle != "New, The" || *b.Series != (epub.Series{Name: "Alice", Index: "2"}) {
+		t.Errorf("authors %+v, sort title %q, series %+v", b.Authors, b.SortTitle, b.Series)
+	}
+
+	if n := regexp.MustCompile(`refines="[^"]*#t1" property="file-as"`).FindAllString(opf, -1); len(n) != 1 {
+		t.Errorf("title file-as refinements %q, want one:\n%s", n, opf)
 	}
 }
 
@@ -254,6 +320,16 @@ func TestSpecCollectionKinds(t *testing.T) {
 	if b.Series != nil {
 		t.Errorf("set collection read as series %+v", b.Series)
 	}
+
+	// D.3.7 counts levels, so "1.10" is volume 1, issue 10, and never 1.1.
+	tenth := `<dc:title>T</dc:title><meta property="belongs-to-collection" id="s">Saga</meta>
+<meta refines="#s" property="collection-type">series</meta>
+<meta refines="#s" property="group-position">1.10</meta>`
+
+	b, opf = edit(t, "3.0", tenth, nil, func(b *epub.Book) { b.Publisher = "P" })
+	if b.Series == nil || b.Series.Index != "1.10" || !strings.Contains(opf, ">1.10<") {
+		t.Errorf("series %+v:\n%s", b.Series, opf)
+	}
 }
 
 // EPUB 3.3 §5.9.1 makes properties "a space-separated list of property values",
@@ -399,18 +475,19 @@ func TestSpecOpenReportsEmptyMetadata(t *testing.T) {
 }
 
 // XML 1.0 §2.7 makes CDATA a spelling of a value, and namespaces let foreign
-// metadata carry its own prefixes. Preserving unknown elements, declarations
-// and CDATA spelling when writing another field is this package's guarantee
-// (README), not a spec requirement.
+// metadata carry its own prefixes. Preserving unknown elements, declarations,
+// CDATA spelling, xml:lang and dir when writing another field is this
+// package's guarantee (README), not a spec requirement.
 func TestSpecPreservesForeignMetadata(t *testing.T) {
 	meta := `<dc:title>Old</dc:title>
 <dc:description><![CDATA[A <b> & c]]></dc:description>
 <foo:custom xmlns:foo="urn:example">keep</foo:custom>
-<meta property="unknown:thing">survives</meta>`
+<meta property="unknown:thing">survives</meta>
+<dc:publisher xml:lang="ar" dir="rtl">ناشر</dc:publisher>`
 
 	_, opf := edit(t, "3.0", meta, nil, func(b *epub.Book) { b.Title = "New" })
 
-	for _, want := range []string{`<![CDATA[A <b> & c]]>`, `xmlns:foo="urn:example"`, `foo:custom`, `survives`, `>New<`} {
+	for _, want := range []string{`<![CDATA[A <b> & c]]>`, `xmlns:foo="urn:example"`, `foo:custom`, `survives`, `>New<`, `<dc:publisher xml:lang="ar" dir="rtl">`} {
 		if !strings.Contains(opf, want) {
 			t.Errorf("missing %q in\n%s", want, opf)
 		}

@@ -5,7 +5,6 @@ import (
 	"compress/zlib"
 	"encoding/ascii85"
 	"encoding/hex"
-	"strings"
 	"testing"
 
 	"github.com/ramblingenzyme/ebookfs/pkg/pdf/internal/cos"
@@ -43,6 +42,9 @@ func TestDecode(t *testing.T) {
 		{"no filter", cos.Dict{}, []byte("raw"), []byte("raw")},
 		{"ASCIIHex", cos.Dict{"Filter": cos.Name("ASCIIHexDecode")}, []byte("68 65\n6C6c6F>junk"), []byte("hello")},
 		{"ASCIIHex odd", cos.Dict{"Filter": cos.Name("AHx")}, []byte("414>"), []byte("A@")},
+		{"ASCIIHex odd after whitespace", cos.Dict{"Filter": cos.Name("ASCIIHexDecode")}, []byte("4465 666>"), []byte("Def`")},
+		{"ASCIIHex stops at >", cos.Dict{"Filter": cos.Name("ASCIIHexDecode")}, []byte("4142>4344"), []byte("AB")},
+		{"a filter that is no name is skipped", cos.Dict{"Filter": cos.Array{int64(42), cos.Name("ASCIIHexDecode")}}, []byte("4142>"), []byte("AB")},
 		{"ASCII85", cos.Dict{"Filter": cos.Name("ASCII85Decode")}, append(append([]byte("<~"), a85...), "~>junk"...), []byte("hello")},
 		{"Flate", cos.Dict{"Filter": cos.Name("FlateDecode")}, deflate([]byte("hello")), []byte("hello")},
 		{"chain", cos.Dict{"Filter": cos.Array{cos.Name("AHx"), cos.Name("Fl")}}, []byte(hex.EncodeToString(deflate([]byte("hello"))) + ">"), []byte("hello")},
@@ -77,130 +79,42 @@ func TestDecode(t *testing.T) {
 }
 
 func TestDecodeRejectsWhatItCannotRead(t *testing.T) {
-	for name, d := range map[string]cos.Dict{
-		"unknown filter":   {"Filter": cos.Name("DCTDecode")},
-		"bad hex digit":    {"Filter": cos.Name("ASCIIHexDecode")},
-		"bad PNG row type": {"Filter": cos.Name("FlateDecode"), "DecodeParms": cos.Dict{"Predictor": int64(12)}},
+	png := cos.Dict{"Filter": cos.Name("FlateDecode"), "DecodeParms": cos.Dict{"Predictor": int64(12)}}
+
+	for name, tc := range map[string]struct {
+		dict cos.Dict
+		data []byte
+	}{
+		"unknown filter":  {cos.Dict{"Filter": cos.Name("DCTDecode")}, []byte("zz>")},
+		"bad hex digit":   {cos.Dict{"Filter": cos.Name("ASCIIHexDecode")}, []byte("zz>")},
+		"truncated Flate": {cos.Dict{"Filter": cos.Name("FlateDecode")}, []byte{0x78, 0x9c}},
+		"PNG row type 5":  {png, deflate([]byte{5, 0})},
+		"PNG row type 9":  {png, deflate([]byte{9, 0})},
 	} {
-		t.Run(name, func(t *testing.T) {
-			data := []byte("zz>")
-			if name == "bad PNG row type" {
-				data = deflate([]byte{9, 0})
-			}
-
-			if _, err := cos.Decode(d, data); err == nil {
-				t.Error("Decode succeeded")
-			}
-		})
-	}
-}
-
-func TestUTF16TextRoundTrip(t *testing.T) {
-	for _, s := range []string{"Hello", "Édition", "日本語", "𝕌x"} {
-		enc := cos.TextString(s)
-		got := cos.Text(enc)
-
-		if got != s {
-			t.Errorf("Text(TextString(%q)) = %q", s, got)
+		if _, err := cos.Decode(tc.dict, tc.data); err == nil {
+			t.Errorf("%s: Decode succeeded", name)
 		}
 	}
 }
 
-func TestUTF8BOMStripped(t *testing.T) {
-	s := cos.String{0xEF, 0xBB, 0xBF, 'h', 'i'}
-	if got := cos.Text(s); got != "hi" {
-		t.Errorf("UTF-8 BOM: %q", got)
-	}
-}
-
-func TestLanguageEscapeStripped(t *testing.T) {
-	// In UTF-16BE: ESC = 0x001B. Pattern is ESC xxx ESC (regex \x1B[^\x1B]*\x1B).
-	// Build: BOM + ESC(001B) + "en"(0065 006E) + ESC(001B) + "fr"(0066 0072)
-	raw := cos.String{0xFE, 0xFF, 0x00, 0x1B, 0x00, 0x65, 0x00, 0x6E, 0x00, 0x1B, 0x00, 0x66, 0x00, 0x72}
-	got := cos.Text(raw)
-
-	if got != "fr" {
-		t.Errorf("language escape: %q", got)
-	}
-}
-
-func TestPDFDocSpecialChars(t *testing.T) {
-	// 0x92 = U+2122 (™) in PDFDoc, differs from Latin-1.
-	if got := cos.Text(cos.String{0x92}); got != "™" {
-		t.Errorf("PDFDoc 0x92: %q", got)
-	}
-	// 0x84 = U+2014 (—).
-	if got := cos.Text(cos.String{0x84}); got != "—" {
-		t.Errorf("PDFDoc 0x84: %q", got)
-	}
-}
-
-func TestHexFilterOddDigit(t *testing.T) {
-	// "4465 666>" → strip ">" and whitespace → "4465666" → odd → "44656660" → "Def`"
-	out, err := cos.Decode(cos.Dict{"Filter": cos.Name("ASCIIHexDecode")}, []byte("4465 666>"))
-	if err != nil {
-		t.Fatal(err)
+// §7.9.2.2: UTF-16BE or UTF-8 after a byte order mark, otherwise
+// PDFDocEncoding, which differs from Latin-1 at 0x84 and 0x92. A UTF-16 string
+// may carry a language escape, ESC code ESC, which Text drops.
+func TestText(t *testing.T) {
+	for _, s := range []string{"Hello", "Édition", "日本語", "𝕌x"} {
+		if got := cos.Text(cos.TextString(s)); got != s {
+			t.Errorf("Text(TextString(%q)) = %q", s, got)
+		}
 	}
 
-	if string(out) != "Def`" {
-		t.Errorf("odd digit: %q", out)
-	}
-}
-
-func TestAppendNameEscapes(t *testing.T) {
-	// cos.Append on a Name with special chars must use #XX encoding.
-	var b []byte
-
-	b = cos.Append(b, cos.Name("A#B C"))
-	// '#' and ' ' are encoded.
-	s := string(b)
-	if !strings.Contains(s, "#23") {
-		t.Errorf("hash not escaped in name: %s", s)
-	}
-
-	if !strings.Contains(s, "#20") {
-		t.Errorf("space not escaped in name: %s", s)
-	}
-}
-
-func TestHexFilterTruncation(t *testing.T) {
-	// Hex data with > in the middle: only content before > is decoded.
-	out, err := cos.Decode(cos.Dict{"Filter": cos.Name("ASCIIHexDecode")}, []byte("4142>4344"))
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	if string(out) != "AB" {
-		t.Errorf("hex truncation: %q", out)
-	}
-}
-
-func TestNameHexEscapePartial(t *testing.T) {
-	// A # with only one hex digit after: raw scan keeps it literally.
-	// /B#2C — but there are only two digits (2C). Check that a single-digit
-	// trailing # is preserved (no out-of-bounds).
-	data := []byte("/A#B")
-	// Scanner: reads name until delimiter. "#" followed by "B" (one char, end
-	// of data) → i+2 < len fails → '#' kept literal.
-	s := cos.NewScanner(bytes.NewReader(data), int64(len(data)), 0)
-
-	o, err := s.Object()
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	if string(o.(cos.Name)) != "A#B" {
-		t.Errorf("partial # escape: %q", o.(cos.Name))
-	}
-}
-
-func TestNameHexEscapeInvalidHex(t *testing.T) {
-	// "#ZZ" — not valid hex; the '#' is kept literally.
-	data := []byte("/A#ZZx")
-	s := cos.NewScanner(bytes.NewReader(data), int64(len(data)), 0)
-	o, _ := s.Object()
-
-	if string(o.(cos.Name)) != "A#ZZx" {
-		t.Errorf("invalid hex name: %q", o.(cos.Name))
+	for raw, want := range map[string]string{
+		"\xEF\xBB\xBFhi": "hi",
+		"\xFE\xFF\x00\x1B\x00e\x00n\x00\x1B\x00f\x00r": "fr",
+		"\x92": "™",
+		"\x84": "—",
+	} {
+		if got := cos.Text(cos.String(raw)); got != want {
+			t.Errorf("Text(%q) = %q, want %q", raw, got, want)
+		}
 	}
 }

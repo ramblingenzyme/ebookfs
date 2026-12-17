@@ -6,78 +6,38 @@ import (
 	"github.com/ramblingenzyme/ebookfs/pkg/epub/internal/opf"
 )
 
-func TestSetAndGetAuthors(t *testing.T) {
-	doc := `<?xml version="1.0"?>
-<package version="3.0" xmlns="http://www.idpf.org/2007/opf">
-  <metadata>
-    <dc:title xmlns:dc="http://purl.org/dc/elements/1.1/">T</dc:title>
-  </metadata>
-</package>`
+func parse(t *testing.T, data []byte) *opf.Package {
+	t.Helper()
 
-	o, err := opf.Parse([]byte(doc))
+	o, err := opf.Parse(data)
 	if err != nil {
 		t.Fatal(err)
 	}
 
-	o.SetAuthors([]opf.Author{{Name: "Alice", SortName: "A, Alice"}})
-	got := o.Metadata("").Authors
-	if len(got) != 1 || got[0].Name != "Alice" {
-		t.Errorf("authors = %v", got)
-	}
+	return o
 }
 
-func TestApplyChangesTitle(t *testing.T) {
-	doc := `<?xml version="1.0"?>
+func TestApply(t *testing.T) {
+	doc := []byte(`<?xml version="1.0"?>
 <package version="3.0" xmlns="http://www.idpf.org/2007/opf">
-  <metadata>
-    <dc:title xmlns:dc="http://purl.org/dc/elements/1.1/">Old</dc:title>
-  </metadata>
-</package>`
+<metadata><dc:title xmlns:dc="http://purl.org/dc/elements/1.1/">Old</dc:title></metadata>
+</package>`)
 
-	o, err := opf.Parse([]byte(doc))
-	if err != nil {
-		t.Fatal(err)
+	if out, err := parse(t, doc).Apply(func(p *opf.Package) { p.SetTitle(nil, nil) }); err != nil || out != nil {
+		t.Errorf("an Apply that changes nothing = %q, %v, want nil", out, err)
 	}
 
-	newTitle := "New"
+	title := "New"
 
-	out, err := o.Apply(func(p *opf.Package) {
-		p.SetTitle(&newTitle, nil)
+	out, err := parse(t, doc).Apply(func(p *opf.Package) {
+		p.SetTitle(&title, nil)
+		p.SetAuthors([]opf.Author{{Name: "Alice", SortName: "A, Alice"}})
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
 
-	if out == nil {
-		t.Fatal("expected bytes after title change")
-	}
-	// Re-parse and verify.
-	o2, _ := opf.Parse(out)
-	m := o2.Metadata("")
-
-	if m.Title != "New" {
-		t.Errorf("title = %q", m.Title)
-	}
-}
-
-func TestApplyDedup(t *testing.T) {
-	// Apply with no actual changes returns nil.
-	doc := `<?xml version="1.0"?>
-<package version="3.0" xmlns="http://www.idpf.org/2007/opf">
-  <metadata>
-    <dc:title xmlns:dc="http://purl.org/dc/elements/1.1/">Same</dc:title>
-  </metadata>
-</package>`
-	o, _ := opf.Parse([]byte(doc))
-
-	out, err := o.Apply(func(p *opf.Package) {
-		p.SetTitle(nil, nil) // nil = no change
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	if out != nil {
-		t.Error("no-op should return nil")
+	if m := parse(t, out).Metadata(""); m.Title != "New" || len(m.Authors) != 1 || m.Authors[0] != (opf.Author{Name: "Alice", SortName: "A, Alice"}) {
+		t.Errorf("after Apply: %+v", m)
 	}
 }

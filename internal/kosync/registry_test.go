@@ -139,3 +139,21 @@ func TestStoreProgress(t *testing.T) {
 		t.Error("timestamp not set")
 	}
 }
+
+// A request that looks a document up just before its book's delete commits
+// reaches the library after it. The stale entry answers as an unknown
+// document, not a server error.
+func TestStaleEntryIsAnUnknownDocument(t *testing.T) {
+	reg := newDocRegistry()
+	reg.data["doc1"] = 42
+
+	lib := &fakeLib{books: map[int64]*library.Book{}}
+
+	if _, _, found, err := reg.StoreProgress(lib, "doc1", Progress{Percentage: 0.5}); found || err != nil {
+		t.Errorf("StoreProgress: found %v, %v", found, err)
+	}
+
+	if _, _, found, err := reg.ReadProgress(lib, "doc1"); found || err != nil {
+		t.Errorf("ReadProgress: found %v, %v", found, err)
+	}
+}

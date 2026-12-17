@@ -29,6 +29,12 @@ func TestLifecycle(t *testing.T) {
 		t.Fatalf("ingested as %d %q %q", b.ID(), b.Path(), b.Status())
 	}
 
+	// Every consumer joins a book's path to the root, so Search returns it
+	// relative, as ingest does.
+	if found, err := l.Search(library.Query{}); err != nil || len(found) != 1 || found[0].Path() != b.Path() {
+		t.Fatalf("search: %v %+v", err, found)
+	}
+
 	for _, c := range []struct {
 		data []byte
 		want error
@@ -114,6 +120,17 @@ func TestLifecycle(t *testing.T) {
 		}
 	}
 
+	// A tag's message names what is wrong with the value, not the frontend
+	// layout the rule protects.
+	for tag, want := range map[string]string{
+		"...":     `tag 2 is "...", which is only dots and whitespace`,
+		"sci\nfi": `tag 2 is "sci\nfi", which contains a control character`,
+	} {
+		if _, err := l.Edit(b.ID(), library.Edits{Tags: &[]string{"fiction", tag}}); err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("tag %q: %v, want %q", tag, err, want)
+		}
+	}
+
 	if _, err := l.Edit(b.ID(), library.Edits{Cover: new([]byte("not an image"))}); err == nil {
 		t.Error("bad cover accepted")
 	}
@@ -176,7 +193,10 @@ func TestLifecycle(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	for _, err := range []error{l.Delete(b.ID()), errOf(l.Get(b.ID())), errOf(l.Content(b.ID())), errOf(l.Edit(b.ID(), library.Edits{}))} {
+	for _, err := range []error{
+		l.Delete(b.ID()), errOf(l.Get(b.ID())), errOf(l.Content(b.ID())), errOf(l.Edit(b.ID(), library.Edits{})),
+		errOf(l.ReadSidecar(b.ID(), "x")), l.WithSidecars(b.ID(), func(*os.Root) error { return nil }),
+	} {
 		if !errors.Is(err, library.ErrBookNotFound) {
 			t.Errorf("after delete: %v", err)
 		}
@@ -326,6 +346,39 @@ func TestNamesAreFATSafe(t *testing.T) {
 	if got, want := edited.Path(), filepath.Join("x-y", fmt.Sprintf("a-b-c-d-e-f-g-h-i-j (%d)", b.ID()), "a-b-c-d-e-f-g-h-i-j - x-y.epub"); got != want {
 		t.Errorf("path %q, want %q", got, want)
 	}
+	// Only the names change. The values keep every character.
+	if edited.Title() != `a\b:c*d?e"f<g>h|i/j.` || edited.Authors()[0].Name != "x:y" {
+		t.Errorf("title %q, authors %+v", edited.Title(), edited.Authors())
+	}
+}
+
+// A book filed before names were made FAT-safe keeps a ':' in its file name,
+// in the directory the layout still gives it. The next edit renames the file
+// in place. It once failed with "destination already exists".
+func TestEditRenamesALegacyFileName(t *testing.T) {
+	dir := t.TempDir()
+	l := open(t, dir)
+	b := mustIngest(t, l, epubtest.Simple("Title: Sub", "A"))
+
+	root := config(dir).Root
+	legacy := filepath.Join(root, b.Dir(), "Title: Sub - A.epub")
+	epubtest.Must(t, os.Rename(filepath.Join(root, b.Path()), legacy))
+	epubtest.Must(t, l.Reindex())
+
+	edited, err := l.Edit(b.ID(), library.Edits{Status: new("reading")})
+	epubtest.Must(t, err)
+
+	if edited.Filename() != "Title- Sub - A.epub" || edited.Status() != "reading" {
+		t.Errorf("file %q, status %q", edited.Filename(), edited.Status())
+	}
+
+	if _, err := os.Stat(filepath.Join(root, edited.Path())); err != nil {
+		t.Error(err)
+	}
+
+	if _, err := os.Stat(legacy); !os.IsNotExist(err) {
+		t.Errorf("legacy name left behind: %v", err)
+	}
 }
 
 // An edit that lengthens a title past 255 bytes cuts the directory and file
@@ -356,6 +409,15 @@ func TestNamesFitTheCap(t *testing.T) {
 
 		if _, err := os.Stat(filepath.Join(config(dir).Root, edited.Path())); err != nil {
 			t.Error(err)
+		}
+
+		// A move that failed after the rewrite once left the index on the old
+		// title and path.
+		got, err := l.Get(b.ID())
+		epubtest.Must(t, err)
+
+		if got.Title() != title || got.Path() != edited.Path() {
+			t.Errorf("title of %d bytes: index holds %q at %q, want %q", n, got.Title(), got.Path(), edited.Path())
 		}
 	}
 
@@ -972,5 +1034,69 @@ func TestSameTitleEditKeepsTheSortTitle(t *testing.T) {
 
 	if b.SortTitle() != "Title, The" {
 		t.Errorf("sort title = %q, want Title, The", b.SortTitle())
+	}
+}
+
+// A book is a duplicate when its title and its set of authors match one
+// already filed. Order is ignored, and a subset or superset of the authors is
+// another book.
+func TestIngestDuplicateRule(t *testing.T) {
+	for name, tc := range map[string]struct {
+		first, second []string
+		want          error
+	}{
+		"author order is ignored":        {[]string{"Neil Gaiman", "Terry Pratchett"}, []string{"Terry Pratchett", "Neil Gaiman"}, library.ErrDuplicate},
+		"another author is another book": {[]string{"Alice"}, []string{"Bob"}, nil},
+		"fewer authors is another book":  {[]string{"Neil Gaiman", "Terry Pratchett"}, []string{"Neil Gaiman"}, nil},
+		"more authors is another book":   {[]string{"Alice"}, []string{"Alice", "Bob"}, nil},
+	} {
+		t.Run(name, func(t *testing.T) {
+			l := open(t, t.TempDir())
+			mustIngest(t, l, epubtest.Simple("Good Omens", tc.first...))
+
+			if _, err := ingest(l, epubtest.Bytes(epubtest.Simple("Good Omens", tc.second...), nil)); !errors.Is(err, tc.want) {
+				t.Errorf("second ingest: %v, want %v", err, tc.want)
+			}
+		})
+	}
+}
+
+// Unescaped, "%" and "_" are LIKE wildcards and "\" is the ESCAPE character,
+// so each would match more books than its title holds.
+func TestTitleSearchIsLiteral(t *testing.T) {
+	l := open(t, t.TempDir())
+	ids := map[string]int64{}
+
+	for _, title := range []string{"100% Pure", "100 Pure", "a_b", "axb", `C:\x`, "C:x"} {
+		ids[title] = mustIngest(t, l, epubtest.Simple(title, "A")).ID()
+	}
+
+	for term, want := range map[string]string{"0%": "100% Pure", "a_b": "a_b", `:\x`: `C:\x`} {
+		got, err := l.Search(library.Query{Titles: library.TitleFilter{Terms: []string{term}}})
+		epubtest.Must(t, err)
+
+		if len(got) != 1 || got[0].ID() != ids[want] {
+			t.Errorf("%q matched %d books, want only %q", term, len(got), want)
+		}
+	}
+}
+
+// Frontends read a Book from many goroutines without a lock, so neither an
+// edit nor a caller writing through a getter may change one handed out.
+func TestBooksHandedOutNeverChange(t *testing.T) {
+	l := open(t, t.TempDir())
+	b := mustIngest(t, l, epubtest.Simple("Before", "Alice"))
+
+	held, err := l.Edit(b.ID(), library.Edits{Tags: &[]string{"kept"}, Series: new("Saga"), SeriesIndex: new("1")})
+	epubtest.Must(t, err)
+
+	epubtest.Must(t, errOf(l.Edit(b.ID(), library.Edits{Title: new("After"), Tags: &[]string{"new"}})))
+
+	held.Authors()[0].Name = "Mallory"
+	held.Tags()[0] = "injected"
+	held.Series().Name = "Injected"
+
+	if held.Title() != "Before" || held.Authors()[0].Name != "Alice" || held.Tags()[0] != "kept" || held.Series().Name != "Saga" {
+		t.Errorf("held book changed: %q %+v %v %+v", held.Title(), held.Authors(), held.Tags(), held.Series())
 	}
 }
