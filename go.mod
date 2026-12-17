@@ -3,6 +3,7 @@ module github.com/ramblingenzyme/ebookfs
 go 1.26.1
 
 require (
+	9fans.net/go v0.0.7
 	github.com/BurntSushi/toml v1.6.0
 	github.com/beevik/etree v1.8.0
 	github.com/ophymx/opds v0.5.1
@@ -12,7 +13,6 @@ require (
 )
 
 require (
-	9fans.net/go v0.0.7 // indirect
 	github.com/Plan9-Archive/libauth v0.0.0-20180917063427-d1ca9e94969d // indirect
 	github.com/dustin/go-humanize v1.1.0 // indirect
 	github.com/emersion/go-sasl v0.0.0-20241020182733-b788ff22d5a6 // indirect

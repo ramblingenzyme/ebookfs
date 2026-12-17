@@ -3,20 +3,13 @@ package pdf_test
 import (
 	"errors"
 	"fmt"
-	"io/fs"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/ramblingenzyme/ebookfs/pkg/pdf"
 )
-
-func TestOpenPassesThroughFileErrors(t *testing.T) {
-	_, err := pdf.Open(filepath.Join(t.TempDir(), "missing.pdf"))
-	if !errors.Is(err, fs.ErrNotExist) || errors.Is(err, pdf.ErrNotPDF) {
-		t.Errorf("Open err = %v, want ErrNotExist alone", err)
-	}
-}
 
 // xrefStreamFile is a PDF whose object 6 is the raw body objStm, at offset 9,
 // and whose only cross-reference section is a stream of entries.
@@ -52,6 +45,33 @@ func TestOpenSurvivesAHostileCrossReferenceStream(t *testing.T) {
 			path := xrefStreamFile(t, fmt.Sprintf(objStm, tc.length), tc.dict, tc.entries)
 			if _, err := pdf.Open(path); !errors.Is(err, pdf.ErrNotPDF) {
 				t.Errorf("Open err = %v, want ErrNotPDF", err)
+			}
+		})
+	}
+}
+
+// A million "[" must fail cleanly, not exhaust the stack.
+func TestOpenSurvivesHostileNesting(t *testing.T) {
+	p := write(t, doc{objs: objects("", "/Title "+strings.Repeat("[", 1<<20), nil), trailer: "/Info 2 0 R"}.bytes())
+
+	if _, err := pdf.Open(p); !errors.Is(err, pdf.ErrNotPDF) {
+		t.Errorf("Open err = %v, want ErrNotPDF", err)
+	}
+}
+
+// A packet over the tag cap, or one that is not XML, is ignored, so the
+// dictionary's title stands.
+func TestOpenIgnoresAnUnreadablePacket(t *testing.T) {
+	for name, props := range map[string]string{
+		"over the tag cap": strings.Repeat("<a/>", 1<<19),
+		"not XML":          "<a>",
+	} {
+		t.Run(name, func(t *testing.T) {
+			xmp := packet("<dc:title>Packet</dc:title>" + props)
+			p := write(t, doc{objs: objects("", "/Title (Title)", xmp), trailer: "/Info 2 0 R"}.bytes())
+
+			if got := open(t, p).Title; got != "Title" {
+				t.Errorf("Title = %q, want the dictionary's", got)
 			}
 		})
 	}

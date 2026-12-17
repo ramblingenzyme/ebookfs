@@ -110,14 +110,19 @@ Turn history into a standing property:
 
 ## Test files
 
-  - `foo_test.go` tests `foo.go` and is white-box (`package foo`).
-  - `foo_ext_test.go` is black-box (`package foo_test`) and covers the contract
-    other packages rely on.
-  - Tests spanning several source files go in `_scenario_test.go`, with a
-    header saying what they pin. Never name a test file for a quality or a
-    feature.
-  - `helpers_test.go` and `helpers_ext_test.go` hold shared helpers and no
-    tests. The package rule still applies.
+Test from the outside first: 9P, OPDS and kosync through the binary in
+main_test.go, and each package through its exported API.
+
+  - `foo_test.go`, named for the package, is black-box (`package foo_test`)
+    and covers the contract other packages rely on.
+  - A white-box file (`package foo`) is named for the source file it tests,
+    and exists only for logic the package boundary cannot reach cheaply.
+  - A concern that cuts across source files gets its own black-box file named
+    for it: `spec_test.go`, `malformed_test.go`, `faults_test.go`,
+    `concurrency_test.go`. Never name a file for how its tests were found.
+  - `helpers_test.go` holds a package's shared helpers and no tests. Helpers
+    that several packages use go in a package under `internal/testing/`.
+    `scripts/loc` counts both as scaffolding, apart from the tests.
 
 ## Changelog
 
@@ -147,8 +152,8 @@ Run `thoth prime` before starting work.
     diagnostics of a deliberate failure is usually welcome.
   - **Before calling library API dead:** pkg/library is a feature-complete
     abstraction, so its exported API is disconnected from usage. An exported
-    method with no caller outside tests is intended, not dead. Its
-    `_ext_test.go` is its only consumer, so give it a contract test there.
+    method with no caller outside tests is intended, not dead. Give it a
+    contract test in its package's black-box file.
   - **Before adding to pkg/:** pkg/epub, pkg/pdf and pkg/library are
     standalone public libraries, with users who have never heard of ebookfs.
     None grows API or behaviour to serve an ebookfs need. Ask whether a user of

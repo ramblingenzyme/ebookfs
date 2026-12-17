@@ -105,9 +105,6 @@ var fields = map[string]field{
 			authors := pairLines(s, func(name, sortName string) library.Author {
 				return library.Author{Name: name, SortName: sortName}
 			})
-			if len(authors) == 0 {
-				return library.Edits{}, fmt.Errorf("at least one author is required")
-			}
 
 			return library.Edits{Authors: &authors}, nil
 		},
