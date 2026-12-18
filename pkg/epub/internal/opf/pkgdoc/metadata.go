@@ -1,25 +1,30 @@
 package pkgdoc
 
-import "github.com/beevik/etree"
+import (
+	"github.com/beevik/etree"
+
+	"github.com/ramblingenzyme/ebookfs/pkg/epub/internal/xml"
+)
 
 // metadata finds and creates the children of <metadata>. The deprecated OPF
 // 2.0 §2.2 wrappers decide where every element is found and created, whatever
 // the version.
 type metadata struct{ md *etree.Element }
 
-// children matches the local name, so any dc prefix matches.
+// children returns the meta elements, or the Dublin Core elements named tag.
 func (m metadata) children(tag string) []*etree.Element {
+	spaces := []string{dcNamespace, dc10Namespace}
+	if tag == "meta" {
+		spaces = []string{opfNamespace}
+	}
+
 	var out []*etree.Element
 
 	for _, c := range m.md.ChildElements() {
-		switch c.Tag {
-		case "dc-metadata", "x-metadata":
-			for _, w := range c.ChildElements() {
-				if w.Tag == tag {
-					out = append(out, w)
-				}
-			}
-		case tag:
+		switch {
+		case xml.Is(c, "dc-metadata", opfNamespace), xml.Is(c, "x-metadata", opfNamespace):
+			out = append(out, xml.Children(c, tag, spaces...)...)
+		case xml.Is(c, tag, spaces...):
 			out = append(out, c)
 		}
 	}
@@ -30,7 +35,7 @@ func (m metadata) children(tag string) []*etree.Element {
 // dcParent and metaParent return the wrapper the file uses, or <metadata> if
 // it uses none. OPF 2.0 §2.2 makes the placement a MUST.
 func (m metadata) dcParent() *etree.Element {
-	if w := m.md.SelectElement("dc-metadata"); w != nil {
+	if w := xml.Child(m.md, "dc-metadata", opfNamespace); w != nil {
 		return w
 	}
 
@@ -41,11 +46,11 @@ func (m metadata) dcParent() *etree.Element {
 // common. §2.2: "all other metadata elements, if any, must go into
 // x-metadata".
 func (m metadata) metaParent() *etree.Element {
-	if w := m.md.SelectElement("x-metadata"); w != nil {
+	if w := xml.Child(m.md, "x-metadata", opfNamespace); w != nil {
 		return w
 	}
 
-	if m.md.SelectElement("dc-metadata") == nil {
+	if xml.Child(m.md, "dc-metadata", opfNamespace) == nil {
 		return m.md
 	}
 

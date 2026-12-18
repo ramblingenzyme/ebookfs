@@ -79,6 +79,10 @@ func TestReadEditRoundTrip(t *testing.T) {
 
 			epubtest.Must(t, b.Save())
 
+			if fi, _ := os.Stat(p); fi.Mode().Perm() != 0o644 {
+				t.Errorf("mode %v", fi.Mode())
+			}
+
 			b2, err := epub.Open(p)
 			epubtest.Must(t, err)
 
@@ -422,6 +426,7 @@ func TestCoverFallbacks(t *testing.T) {
 	thumbFirst := strings.Replace(undeclared, `<item id="cover"`, `<item id="cover-thumb" href="thumb.png" media-type="image/png"/><item id="cover"`, 1)
 	dangling := strings.Replace(epubtest.OPF("2.0", "<dc:title>T</dc:title>"), `<meta name="cover" content="cover"/>`, `<meta name="cover" content="gone"/>`, 1)
 	otherProperty := strings.Replace(epubtest.OPF("3.0", "<dc:title>T</dc:title>"), `<item id="cover"`, `<item id="other" href="other.gif" media-type="image/gif" properties="mathml"/><item id="cover"`, 1)
+	foreignItem := strings.Replace(epubtest.OPF("3.0", "<dc:title>T</dc:title>"), "<manifest>", `<manifest><x:item xmlns:x="urn:other" id="fake" href="fake.png" media-type="image/png" properties="cover-image"/>`, 1)
 
 	for opf, want := range map[string]string{
 		undeclared: "OEBPS/cover.png",
@@ -429,6 +434,7 @@ func TestCoverFallbacks(t *testing.T) {
 		thumbFirst:    "OEBPS/cover.png",
 		dangling:      "OEBPS/cover.png",
 		otherProperty: "OEBPS/cover.png",
+		foreignItem:   "OEBPS/cover.png",
 	} {
 		p := filepath.Join(t.TempDir(), "b.epub")
 		epubtest.Write(t, p, epubtest.Bytes(opf, nil))
@@ -706,6 +712,14 @@ func TestNCXFollowsTitleAndAuthorEdits(t *testing.T) {
 		t.Errorf("after a title-only edit, docTitle = %q", got)
 	}
 
+	foreign := `<ncx xmlns="http://www.daisy.org/z3986/2005/ncx/" xmlns:x="urn:other" version="2005-1"><head/>` +
+		`<x:docTitle><text>fake</text></x:docTitle><docTitle><text>old</text></docTitle><navMap/></ncx>`
+	b, _ = edit(t, "3.0", `<dc:title>Old</dc:title>`, map[string]string{"OEBPS/toc.ncx": foreign}, func(b *epub.Book) { b.Title = "New Title" })
+
+	if got := ncxTexts(t, b, "docTitle"); !slices.Equal(got, []string{"fake", "New Title"}) {
+		t.Errorf("beside a docTitle in another namespace, docTitle = %q", got)
+	}
+
 	b, _ = edit(t, "3.0", `<dc:creator>Old</dc:creator>`, nil, func(b *epub.Book) {
 		b.Authors = []epub.Author{{Name: "Ann"}, {Name: "Bo"}, {Name: "Cy"}}
 	})
@@ -928,6 +942,7 @@ func TestReads(t *testing.T) {
 		{"a repeated role once", "3.0", `<dc:contributor id="c1">Ed</dc:contributor>
 <meta refines="#c1" property="role" scheme="marc:relators">edt</meta>
 <meta refines="#c1" property="role" scheme="marc:relators">edt</meta>`, contributors, []epub.Contributor{{Name: "Ed", Role: "edt"}}},
+		{"a calibre:series meta in another namespace", "2.0", `<x:meta xmlns:x="urn:other" name="calibre:series" content="Fake"/>`, func(b *epub.Book) any { return b.Series }, (*epub.Series)(nil)},
 		{"calibre series without an index", "2.0", `<meta name="calibre:series" content="One"/>`, func(b *epub.Book) any { return b.Series.Name }, "One"},
 		{"a blank creator skipped", "3.0", `<dc:creator id="c1"> </dc:creator><dc:creator id="c2">Real</dc:creator>`, func(b *epub.Book) any { return b.Authors }, []epub.Author{{Name: "Real"}}},
 		{"an unnamed collection is no series", "3.0", `<meta property="belongs-to-collection" id="e"></meta>
@@ -978,6 +993,7 @@ func TestEdits(t *testing.T) {
 	keepFirst := func(m *epub.Metadata) { m.Authors = m.Authors[:1] }
 	retitle := func(b *epub.Book) { b.Title = "New" }
 	paddedVersion := strings.Replace(epubtest.OPF("3.0", "<dc:title>T</dc:title>"), `version="3.0"`, `version="  3.0  "`, 1)
+	oebps1 := strings.NewReplacer(` xmlns="http://www.idpf.org/2007/opf"`, "", "elements/1.1/", "elements/1.0/").Replace(epubtest.OPF("2.0", "<dc:title>Old</dc:title>"))
 
 	for _, tc := range []struct {
 		name, version, meta string
@@ -1160,6 +1176,25 @@ func TestEdits(t *testing.T) {
 			name: "clearing the series drops calibre meta", version: "2.0",
 			meta:   `<dc:title>T</dc:title><meta name="calibre:series" content="Old"/><meta name="calibre:series_index" content="5"/>`,
 			change: func(b *epub.Book) { b.Series = nil }, lacks: []string{"calibre:series"},
+		},
+		{
+			name: "comments and CDATA in a field stay", version: "3.0",
+			meta: `<dc:title><!-- keep -->Old</dc:title><dc:publisher>Old<!-- mid -->Tail</dc:publisher>
+<dc:description><![CDATA[<p>Old</p>]]></dc:description><dc:rights><![CDATA[Old]]></dc:rights>`,
+			change: func(b *epub.Book) {
+				b.Title, b.Publisher, b.Description, b.Rights = "New", "New", "<p>New</p>", "a]]>b"
+			},
+			has: []string{`<!-- keep -->New<`, `>New<!-- mid --></dc:publisher>`, `<!\[CDATA\[<p>New</p>\]\]>`},
+		},
+		{
+			name: "a look-alike in another namespace is left alone", version: "3.0",
+			meta:   `<dc:title>T</dc:title><x:title xmlns:x="urn:other">Fake</x:title>`,
+			change: retitle, has: []string{`<x:title xmlns:x="urn:other">Fake</x:title>`},
+		},
+		{
+			name: "no OPF namespace, and DC 1.0", version: "2.0",
+			extra:  map[string]string{"OEBPS/content.opf": oebps1},
+			change: retitle, count: map[string]int{"<dc:title": 1, "<dc:title>New</dc:title>": 1},
 		},
 		{
 			name: "only the dropped subject goes", version: "3.0",

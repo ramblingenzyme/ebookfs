@@ -5,6 +5,8 @@ import "github.com/beevik/etree"
 const (
 	opfNamespace = "http://www.idpf.org/2007/opf"
 	dcNamespace  = "http://purl.org/dc/elements/1.1/"
+	// OEBPS 1.x package documents bind Dublin Core to DC 1.0's namespace.
+	dc10Namespace = "http://purl.org/dc/elements/1.0/"
 )
 
 // ns resolves xmlns: prefixes against <package>'s declarations. vocab is its

@@ -19,6 +19,8 @@ import (
 	"github.com/ramblingenzyme/ebookfs/pkg/epub/internal/xml"
 )
 
+const ncxNamespace = "http://www.daisy.org/z3986/2005/ncx/"
+
 type Doc struct {
 	doc *etree.Document
 	ncx *etree.Element
@@ -36,7 +38,7 @@ func Parse(b []byte) (*Doc, error) {
 		return nil, err
 	}
 
-	ncx := doc.SelectElement("ncx")
+	ncx := xml.Child(&doc.Element, "ncx", ncxNamespace)
 	if ncx == nil {
 		return nil, errors.New("no <ncx> element")
 	}
@@ -73,7 +75,7 @@ func (d *Doc) Apply(title *string, names []string) ([]byte, error) {
 	return after, nil
 }
 
-func (d *Doc) title() textSlot { return slot(d.ncx.SelectElement("docTitle")) }
+func (d *Doc) title() textSlot { return slot(xml.Child(d.ncx, "docTitle", ncxNamespace)) }
 
 type authorsField struct{ d *Doc }
 
@@ -84,7 +86,7 @@ func (d *Doc) authors() authorsField { return authorsField{d} }
 // after the last <docAuthor>, because the content model fixes the order of
 // <ncx>'s children (head, docTitle, docAuthor*, navMap, …).
 func (f authorsField) set(names []string) {
-	existing := f.d.ncx.SelectElements("docAuthor")
+	existing := xml.Children(f.d.ncx, "docAuthor", ncxNamespace)
 	if len(existing) == 0 {
 		return
 	}
@@ -120,10 +122,10 @@ func (s textSlot) set(value string) {
 		return
 	}
 
-	t := s.owner.SelectElement("text")
+	t := xml.Child(s.owner, "text", ncxNamespace)
 	if t == nil {
 		t = s.owner.CreateElement(xml.Qualify(s.owner.Space, "text"))
 	}
 
-	t.SetText(value)
+	xml.SetText(t, value)
 }

@@ -5,6 +5,8 @@ import (
 	"strings"
 
 	"github.com/beevik/etree"
+
+	"github.com/ramblingenzyme/ebookfs/pkg/epub/internal/xml"
 )
 
 // refinesID reports whether m refines the element with id. Under §5.3.6 both
@@ -48,7 +50,7 @@ func (d *Doc) addRefine(id, property, value, scheme string) {
 		m.CreateAttr("scheme", d.vocab.spell(scheme))
 	}
 
-	m.SetText(value)
+	xml.SetText(m, value)
 }
 
 func (d *Doc) removeRefinements(ids []string) {

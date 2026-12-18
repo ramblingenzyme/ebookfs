@@ -1,6 +1,10 @@
 package pkgdoc
 
-import "strings"
+import (
+	"strings"
+
+	"github.com/ramblingenzyme/ebookfs/pkg/epub/internal/xml"
+)
 
 type Item struct {
 	ID         string
@@ -13,13 +17,13 @@ type Item struct {
 type Ref struct{ Type, Href string }
 
 func (d *Doc) Manifest() []Item {
-	m := d.pkg.SelectElement("manifest")
+	m := xml.Child(d.pkg, "manifest", opfNamespace)
 	if m == nil {
 		return nil
 	}
 
 	var out []Item
-	for _, it := range m.SelectElements("item") {
+	for _, it := range xml.Children(m, "item", opfNamespace) {
 		out = append(out, Item{
 			ID: attr(it, "id"),
 			// Trimmed, not collapsed: collapsing could rewrite a filename.
@@ -33,13 +37,13 @@ func (d *Doc) Manifest() []Item {
 }
 
 func (d *Doc) Guide() []Ref {
-	g := d.pkg.SelectElement("guide")
+	g := xml.Child(d.pkg, "guide", opfNamespace)
 	if g == nil {
 		return nil
 	}
 
 	var out []Ref
-	for _, r := range g.SelectElements("reference") {
+	for _, r := range xml.Children(g, "reference", opfNamespace) {
 		out = append(out, Ref{
 			Type: attr(r, "type"),
 			Href: strings.TrimSpace(r.SelectAttrValue("href", "")),
@@ -50,12 +54,12 @@ func (d *Doc) Guide() []Ref {
 }
 
 func (d *Doc) SpineFirst() string {
-	spine := d.pkg.SelectElement("spine")
+	spine := xml.Child(d.pkg, "spine", opfNamespace)
 	if spine == nil {
 		return ""
 	}
 
-	first := spine.SelectElement("itemref")
+	first := xml.Child(spine, "itemref", opfNamespace)
 	if first == nil {
 		return ""
 	}

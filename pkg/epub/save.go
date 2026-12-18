@@ -423,6 +423,15 @@ func (b *Book) rewrite(replace map[string][]byte) error {
 	defer os.Remove(tmpPath)
 	defer tmp.Close()
 
+	fi, err := b.f.Stat()
+	if err != nil {
+		return err
+	}
+
+	if err := tmp.Chmod(fi.Mode().Perm()); err != nil {
+		return err
+	}
+
 	zw := zip.NewWriter(tmp)
 	defer zw.Close()
 

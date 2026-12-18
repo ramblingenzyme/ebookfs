@@ -74,7 +74,7 @@ func (e *Element) Remove() {
 	e.el = nil
 }
 
-func (e *Element) Set(value string) { e.ensure().SetText(value) }
+func (e *Element) Set(value string) { xml.SetText(e.ensure(), value) }
 
 // ID reads the element's id without minting one, since a read must not modify
 // the document.
@@ -161,7 +161,7 @@ func (r *Refine) Get() string {
 // epubcheck rejects a file this package wrote.
 func (r *Refine) Set(value string) {
 	if ms := r.elements(); len(ms) > 0 {
-		ms[0].SetText(value)
+		xml.SetText(ms[0], value)
 		return
 	}
 
@@ -175,7 +175,7 @@ func (r *Refine) SetValues(values []string, scheme string) {
 	ms := r.elements()
 	for i, v := range values {
 		if i < len(ms) {
-			ms[i].SetText(v)
+			xml.SetText(ms[i], v)
 			continue
 		}
 

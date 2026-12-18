@@ -8,6 +8,8 @@ import (
 	"strings"
 
 	"github.com/beevik/etree"
+
+	"github.com/ramblingenzyme/ebookfs/pkg/epub/internal/xml"
 )
 
 type Doc struct {
@@ -35,12 +37,12 @@ func Parse(b []byte) (*Doc, error) {
 		return nil, err
 	}
 
-	pkg := doc.SelectElement("package")
+	pkg := xml.Child(&doc.Element, "package", opfNamespace)
 	if pkg == nil {
 		return nil, errors.New("opf: no <package> element")
 	}
 
-	md := pkg.SelectElement("metadata")
+	md := xml.Child(pkg, "metadata", opfNamespace)
 	if md == nil {
 		return nil, errors.New("opf: no <metadata> element")
 	}
