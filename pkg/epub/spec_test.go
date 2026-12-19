@@ -321,6 +321,27 @@ func TestSpecCollectionKinds(t *testing.T) {
 		t.Errorf("set collection read as series %+v", b.Series)
 	}
 
+	// D.3.3 lets a collection refine another. A series inside a set is still
+	// the series, and a rename leaves it inside the set.
+	nested := `<dc:title>T</dc:title><meta property="belongs-to-collection" id="o">Works</meta>
+<meta refines="#o" property="collection-type">set</meta>
+<meta property="belongs-to-collection" id="s" refines="#o">Saga</meta>
+<meta refines="#s" property="collection-type">series</meta>
+<meta refines="#s" property="group-position">2</meta>`
+
+	b, opf = edit(t, "3.0", nested, nil, func(b *epub.Book) {
+		if b.Series == nil || *b.Series != (epub.Series{Name: "Saga", Index: "2"}) {
+			t.Errorf("nested series read as %+v", b.Series)
+		}
+
+		b.Series = &epub.Series{Name: "Renamed", Index: "3"}
+	})
+
+	if b.Series == nil || *b.Series != (epub.Series{Name: "Renamed", Index: "3"}) ||
+		!regexp.MustCompile(`<meta [^>]*refines="#o"[^>]*>Renamed</meta>`).MatchString(opf) || !strings.Contains(opf, ">Works<") {
+		t.Errorf("series %+v after renaming a nested series:\n%s", b.Series, opf)
+	}
+
 	// D.3.7 counts levels, so "1.10" is volume 1, issue 10, and never 1.1.
 	tenth := `<dc:title>T</dc:title><meta property="belongs-to-collection" id="s">Saga</meta>
 <meta refines="#s" property="collection-type">series</meta>
@@ -453,7 +474,7 @@ func TestSpecLegacyNCX(t *testing.T) {
 // ADR-0025 makes the package report what the file says rather than reject a
 // book for its metadata. EPUB 3.3 §5.5 requires title, language and identifier
 // elements, so an empty metadata block is malformed; opening it is still our
-// rule.
+// rule. So is returning Subjects and Contributors as empty slices, not nil.
 func TestSpecOpenReportsEmptyMetadata(t *testing.T) {
 	opf := `<?xml version="1.0" encoding="UTF-8"?>
 <package xmlns="http://www.idpf.org/2007/opf" version="3.0" unique-identifier="uid">
@@ -471,6 +492,10 @@ func TestSpecOpenReportsEmptyMetadata(t *testing.T) {
 		len(b.Authors) != 0 || len(b.Subjects) != 0 || len(b.Contributors) != 0 || b.Series != nil ||
 		b.Pubdate() != "" || len(b.Identifiers()) != 0 || b.CoverPath() != "" {
 		t.Errorf("non-zero metadata %+v", b.Metadata)
+	}
+
+	if b.Subjects == nil || b.Contributors == nil {
+		t.Errorf("Subjects %#v, Contributors %#v, want empty slices", b.Subjects, b.Contributors)
 	}
 }
 

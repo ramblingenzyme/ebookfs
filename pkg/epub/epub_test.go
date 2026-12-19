@@ -144,7 +144,7 @@ func TestReadEditRoundTrip(t *testing.T) {
 }
 
 // Every Metadata field survives a save filled and a save cleared, so a field
-// missing from any step of docs/adding-a-field.md fails here.
+// not wired through reading, change detection and writing fails here.
 func TestEveryFieldRoundTrips(t *testing.T) {
 	for _, version := range []string{"2.0", "3.0"} {
 		t.Run(version, func(t *testing.T) {
@@ -475,6 +475,63 @@ func TestSaveRespectsReboundPrefixes(t *testing.T) {
 	}
 }
 
+// D.1.4 and D.1.5: when the document rebinds a reserved prefix to a
+// different URL, this package mints a new declaration. When several prefixes
+// already bind to the target URL, the alphabetically lowest one wins
+// (this package's choice, not the spec's).
+func TestSaveSpellsWithLowestBoundPrefix(t *testing.T) {
+	opf := strings.Replace(epubtest.OPF("3.0", `<dc:title>T</dc:title><meta property="dcterms:modified">theirs</meta>`),
+		`unique-identifier="uid"`, `unique-identifier="uid" prefix="dcterms: http://example.com/ zz: http://purl.org/dc/terms/ aa: http://purl.org/dc/terms/"`, 1)
+	p := filepath.Join(t.TempDir(), "b.epub")
+	epubtest.Write(t, p, epubtest.Bytes(opf, nil))
+
+	b, _ := epub.Open(p)
+	b.Authors = []epub.Author{{Name: "A"}}
+	epubtest.Must(t, b.Save())
+
+	got, _ := b.ReadEntry(b.PackagePath())
+	b.Close()
+
+	if !strings.Contains(string(got), `property="aa:modified"`) {
+		t.Errorf("spell did not pick the lowest bound prefix:\n%s", got)
+	}
+}
+
+// A file with no ids on its creator elements still mints unique ids when
+// writing sort names, since each file-as refinement must point at its own
+// creator.
+func TestSaveMintsUniqueIDsForNewRefinements(t *testing.T) {
+	p := filepath.Join(t.TempDir(), "b.epub")
+	epubtest.Write(t, p, epubtest.Bytes(epubtest.OPF("3.0",
+		`<dc:identifier id="uid">x</dc:identifier><dc:creator>Old</dc:creator>`), nil))
+
+	b, err := epub.Open(p)
+	epubtest.Must(t, err)
+
+	b.Authors = []epub.Author{{Name: "A", SortName: "A, First"}, {Name: "B", SortName: "B, Second"}}
+	epubtest.Must(t, b.Save())
+
+	got, _ := b.ReadEntry(b.PackagePath())
+	b.Close()
+
+	opf := string(got)
+	if !strings.Contains(opf, `refines="#`) || strings.Count(opf, `refines="#`) < 2 {
+		t.Fatalf("file-as refinements missing or not distinct:\n%s", opf)
+	}
+
+	if strings.Contains(opf, `refines=""`) {
+		t.Errorf("a refinement has an empty refines target:\n%s", opf)
+	}
+
+	if b2, _ := epub.Open(p); len(b2.Authors) != 2 || b2.Authors[0].SortName != "A, First" || b2.Authors[1].SortName != "B, Second" {
+		if b2 != nil {
+			b2.Close()
+		}
+
+		t.Errorf("sort names did not survive:\n%s", opf)
+	}
+}
+
 // Repeated edits must not grow the file. Elements an edit removes and another
 // re-adds move to the end, so the first round may reorder. After that, two
 // edits taken in turn reach the same bytes every round. synctest freezes the
@@ -720,6 +777,15 @@ func TestNCXFollowsTitleAndAuthorEdits(t *testing.T) {
 		t.Errorf("beside a docTitle in another namespace, docTitle = %q", got)
 	}
 
+	bare := `<ncx version="2005-1"><head/><docTitle><text>old</text></docTitle><docAuthor><text>old</text></docAuthor><navMap/></ncx>`
+	b, _ = edit(t, "3.0", `<dc:title>Old</dc:title>`, map[string]string{"OEBPS/toc.ncx": bare}, func(b *epub.Book) {
+		b.Title, b.Authors = "New Title", []epub.Author{{Name: "Ann"}}
+	})
+
+	if title, author := ncxTexts(t, b, "docTitle"), ncxTexts(t, b, "docAuthor"); !slices.Equal(title, []string{"New Title"}) || !slices.Equal(author, []string{"Ann"}) {
+		t.Errorf("in an NCX without its namespace, docTitle = %q, docAuthor = %q", title, author)
+	}
+
 	b, _ = edit(t, "3.0", `<dc:creator>Old</dc:creator>`, nil, func(b *epub.Book) {
 		b.Authors = []epub.Author{{Name: "Ann"}, {Name: "Bo"}, {Name: "Cy"}}
 	})
@@ -785,6 +851,58 @@ func TestAuthorEditKeepsAnUnmanagedRefinementWithItsAuthor(t *testing.T) {
 				t.Errorf("Jane Doe lost the element her refinement points at:\n%s", opf)
 			}
 		})
+	}
+}
+
+// A reorder moves each creator with the refinements directly after it, and
+// leaves the indentation and a comment between creators where they stood. A
+// new creator and each new refinement take the indentation of the line before.
+func TestAuthorReorderMovesRefinementsAndKeepsLayout(t *testing.T) {
+	b, opf := edit(t, "3.0", `  <dc:title>T</dc:title>
+  <dc:creator id="a">Ann</dc:creator>
+  <meta refines="#a" property="file-as">Ann, A</meta>
+  <!-- between -->
+  <dc:creator id="b">Bo</dc:creator>
+  <meta refines="#b" property="file-as">Bo, B</meta>
+  <dc:language>en</dc:language>
+`, nil, func(b *epub.Book) {
+		b.Authors = []epub.Author{b.Authors[1], b.Authors[0], {Name: "Cy"}}
+	})
+
+	want := `
+  <dc:creator id="b">Bo</dc:creator>
+  <meta refines="#b" property="file-as">Bo, B</meta>
+  <meta refines="#b" property="role" scheme="marc:relators">aut</meta>
+  <!-- between -->
+  <dc:creator id="a">Ann</dc:creator>
+  <meta refines="#a" property="file-as">Ann, A</meta>
+  <meta refines="#a" property="role" scheme="marc:relators">aut</meta>
+  <dc:creator id="ebookfs-creator">Cy</dc:creator>
+  <meta refines="#ebookfs-creator" property="role" scheme="marc:relators">aut</meta>
+  <dc:language>en</dc:language>
+`
+	if !strings.Contains(opf, want) {
+		t.Errorf("reordered creators lost their refinements or layout:\n%s", opf)
+	}
+
+	if names := []string{b.Authors[0].SortName, b.Authors[1].SortName}; !slices.Equal(names, []string{"Bo, B", "Ann, A"}) {
+		t.Errorf("sort names %q", names)
+	}
+}
+
+// isAuthor reads a role-less creator as an author, but that reading is ours,
+// so every author Save writes carries aut.
+func TestAuthorEditGivesARolelessCreatorAut(t *testing.T) {
+	for version, want := range map[string]string{
+		"2.0": `opf:role="aut"`,
+		"3.0": `property="role" scheme="marc:relators">aut</meta>`,
+	} {
+		b, opf := edit(t, version, `<dc:title>T</dc:title><dc:creator id="c1">Ann</dc:creator>`, nil,
+			func(b *epub.Book) { b.Authors = []epub.Author{{Name: "Ann", SortName: "A"}} })
+
+		if !strings.Contains(opf, want) || strings.Count(opf, "<dc:creator") != 1 || len(b.Authors) != 1 {
+			t.Errorf("%s: want one creator with %s, authors %+v:\n%s", version, want, b.Authors, opf)
+		}
 	}
 }
 
@@ -944,6 +1062,12 @@ func TestReads(t *testing.T) {
 <meta refines="#c1" property="role" scheme="marc:relators">edt</meta>`, contributors, []epub.Contributor{{Name: "Ed", Role: "edt"}}},
 		{"a calibre:series meta in another namespace", "2.0", `<x:meta xmlns:x="urn:other" name="calibre:series" content="Fake"/>`, func(b *epub.Book) any { return b.Series }, (*epub.Series)(nil)},
 		{"calibre series without an index", "2.0", `<meta name="calibre:series" content="One"/>`, func(b *epub.Book) any { return b.Series.Name }, "One"},
+		{"a positionless collection borrows calibre's index for the same series", "3.0", `<meta property="belongs-to-collection" id="s">Saga</meta>
+<meta refines="#s" property="collection-type">series</meta>
+<meta name="calibre:series" content="Saga"/><meta name="calibre:series_index" content="7"/>`, func(b *epub.Book) any { return *b.Series }, epub.Series{Name: "Saga", Index: "7"}},
+		{"a positionless collection ignores calibre's index for another series", "3.0", `<meta property="belongs-to-collection" id="s">Saga</meta>
+<meta refines="#s" property="collection-type">series</meta>
+<meta name="calibre:series" content="Other"/><meta name="calibre:series_index" content="7"/>`, func(b *epub.Book) any { return *b.Series }, epub.Series{Name: "Saga"}},
 		{"a blank creator skipped", "3.0", `<dc:creator id="c1"> </dc:creator><dc:creator id="c2">Real</dc:creator>`, func(b *epub.Book) any { return b.Authors }, []epub.Author{{Name: "Real"}}},
 		{"an unnamed collection is no series", "3.0", `<meta property="belongs-to-collection" id="e"></meta>
 <meta refines="#e" property="collection-type">series</meta>

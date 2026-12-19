@@ -2,74 +2,30 @@ package epub
 
 import (
 	"archive/zip"
-	"bytes"
-	"errors"
 	"fmt"
-	"image"
-	_ "image/jpeg" // for image.DecodeConfig
-	_ "image/png"  // for image.DecodeConfig
-	"log/slog"
+	"hash/crc32"
+	"io"
 	"os"
-	"path"
 	"path/filepath"
 	"slices"
-	"strings"
+	"time"
 
 	"github.com/ramblingenzyme/ebookfs/internal/atomicfs"
-	"github.com/ramblingenzyme/ebookfs/internal/xml"
-	"github.com/ramblingenzyme/ebookfs/pkg/epub/internal/content"
-	"github.com/ramblingenzyme/ebookfs/pkg/epub/internal/ncx"
-	"github.com/ramblingenzyme/ebookfs/pkg/epub/internal/ocf"
-	"github.com/ramblingenzyme/ebookfs/pkg/epub/internal/opf"
+	"github.com/ramblingenzyme/ebookfs/internal/xmltree"
 )
 
-var (
-	// ErrNoCover is returned by Cover and SetCover when the book has no cover
-	// image.
-	ErrNoCover = errors.New("no cover in epub")
-	// ErrUneditable wraps a refusal the file itself causes, such as a
-	// signature or an encrypted entry. No value the caller passes avoids it.
-	ErrUneditable = errors.New("refusing to edit")
-	// ErrInvalidValue wraps a refusal of a value the caller passed, such as a
-	// character XML 1.0 cannot represent. A different value can succeed.
-	ErrInvalidValue = errors.New("value cannot be written")
+const (
+	signaturesName = "META-INF/signatures.xml"
+	encryptionName = "META-INF/encryption.xml"
 )
 
-// SetCover replaces the cover image at the next Save. The new image is written
-// over the existing cover entry, since the manifest keeps pointing at it. So
-// the image must be in the same format, and a book with no cover cannot be
-// given one.
-func (b *Book) SetCover(img []byte) error {
-	if b.coverPath == "" {
-		return ErrNoCover
-	}
-
-	want := coverFormat(b.coverPath)
-	if want == "" {
-		return fmt.Errorf("%w: cover format not replaceable in place: %s", ErrUneditable, b.coverPath)
-	}
-
-	_, got, err := image.DecodeConfig(bytes.NewReader(img))
-	if err != nil {
-		return fmt.Errorf("%w: cover data is not a valid PNG or JPEG image: %w", ErrInvalidValue, err)
-	}
-
-	if got != want {
-		return fmt.Errorf("%w: cover image is %s but the epub's cover entry %q is %s; a matching format is required (no transcoding)", ErrInvalidValue, got, b.coverPath, want)
-	}
-
-	if !b.has(b.coverPath) {
-		return fmt.Errorf("cover not found in epub: %s", b.coverPath)
-	}
-
-	b.cover = img
-
-	return nil
+// Font obfuscation (OCF 3.3 §4.4, and Adobe's older scheme) shares
+// encryption.xml with real encryption but protects nothing, so an obfuscated
+// entry may be rewritten.
+var obfuscation = map[string]bool{
+	"http://www.idpf.org/2008/embedding": true,
+	"http://ns.adobe.com/pdf/enc#RC":     true,
 }
-
-// SaveTempPattern names the temporary file Save builds beside the original, in
-// os.CreateTemp form. A crash during Save leaves one behind.
-const SaveTempPattern = ".epub-save-*.tmp"
 
 // Save writes the fields that changed since Open, and any cover set by
 // SetCover. If nothing changed, the file is not touched, and §5.5.5's
@@ -82,406 +38,260 @@ const SaveTempPattern = ".epub-save-*.tmp"
 // After Save, the Book reads from the new file, and a later Save compares
 // against the values just written.
 func (b *Book) Save() error {
-	if b.File == nil || b.pkg == nil {
-		return errors.New("epub: Save on a Book that was not opened")
+	if b.File == nil || b.closed {
+		return fmt.Errorf("saving: %w", ErrClosed)
 	}
 
-	replace, err := b.stage()
-	if err != nil {
-		return err
+	var changed []field
+
+	for _, f := range fields {
+		if f.differs(&b.saved, &b.Metadata) {
+			changed = append(changed, f)
+		}
 	}
 
-	if len(replace) == 0 {
+	if len(changed) == 0 && b.newCover == nil {
 		return nil
 	}
 
-	return b.rewrite(replace)
+	if err := b.save(changed); err != nil {
+		return fmt.Errorf("saving %s: %w", b.path, err)
+	}
+
+	return b.load()
 }
 
-// stage returns the entries Save must replace. Every refusal happens here,
-// before anything is written.
-func (b *Book) stage() (map[string][]byte, error) {
-	// Refused whatever the edit touches; adrs/0023-refuse-signed-epub.md says why.
-	if b.has(ocf.SignaturesPath) {
-		return nil, fmt.Errorf("%w: the epub is signed (%s) and an edit would invalidate the signature", ErrUneditable, ocf.SignaturesPath)
-	}
-
-	enc, err := b.a.readEncryption()
-	if err != nil {
-		return nil, err
-	}
-
-	replace := make(map[string][]byte, 3)
-	if b.cover != nil {
-		if err := b.stageCover(enc, replace); err != nil {
-			return nil, err
-		}
-	}
-
-	if m := b.moved(); m.changed() {
-		if err := b.stageMetadata(enc, m, replace); err != nil {
-			return nil, err
-		}
-	}
-
-	return replace, nil
-}
-
-// stageCover replaces the cover image and refits the page that shows it.
-func (b *Book) stageCover(enc *ocf.EncryptionInfo, replace map[string][]byte) error {
-	if enc.IsEncrypted(b.coverPath) {
-		return fmt.Errorf("%w: cover %s is encrypted", ErrUneditable, b.coverPath)
-	}
-
-	replace[b.coverPath] = b.cover
-
-	cfg, _, err := image.DecodeConfig(bytes.NewReader(b.cover))
-	if err != nil {
-		return err
-	}
-
-	return b.refitCoverPage(enc, cfg.Width, cfg.Height, replace)
-}
-
-// stageMetadata rewrites the package document for the fields m names, and the
-// NCX beside it.
-func (b *Book) stageMetadata(enc *ocf.EncryptionInfo, m moved, replace map[string][]byte) error {
-	if err := b.representable(m); err != nil {
-		return err
-	}
-
-	if enc.IsEncrypted(b.PackagePath()) {
-		return fmt.Errorf("%w: package document %q is encrypted", ErrUneditable, b.PackagePath())
-	}
-
-	out, err := b.pkg.Apply(func(d *opf.Package) { b.write(d, m) })
-	if err != nil {
-		return err
-	}
-
-	if out != nil {
-		replace[b.PackagePath()] = out
-	}
-
-	return b.syncNCX(enc, m, replace)
-}
-
-// representable refuses a changed field holding a character XML 1.0 cannot
-// represent. Only the changed fields are checked, so a value a file already
-// carries does not block an unrelated edit.
-func (b *Book) representable(m moved) error {
-	for _, f := range []struct {
-		changed bool
-		field   string
-		values  []string
-	}{
-		{m.title, "title", []string{b.Title}},
-		{m.sortTitle, "sort title", []string{b.SortTitle}},
-		{m.description, "description", []string{b.Description}},
-		{m.language, "language", []string{b.Language}},
-		{m.publisher, "publisher", []string{b.Publisher}},
-		{m.rights, "rights", []string{b.Rights}},
-		{m.authors, "author", authorValues(b.Authors)},
-		{m.series, "series", seriesValues(b.Series)},
-		{m.subjects, "subject", b.Subjects},
-		{m.contributors, "contributor", contributorValues(b.Contributors)},
-	} {
-		if !f.changed {
-			continue
-		}
-
-		for _, v := range f.values {
-			if !xml.Representable(v) {
-				return fmt.Errorf("%w: %s %q holds a character XML 1.0 cannot represent", ErrInvalidValue, f.field, v)
+func (b *Book) save(changed []field) error {
+	for _, f := range changed {
+		for _, v := range f.values(&b.Metadata) {
+			if err := xmltree.CheckText(v); err != nil {
+				return fmt.Errorf("%w: %w", ErrInvalidValue, err)
 			}
 		}
 	}
 
-	return nil
-}
-
-func authorValues(as []Author) []string {
-	var out []string
-	for _, a := range as {
-		out = append(out, a.Name, a.SortName)
+	// adrs/0023-refuse-signed-epub.md
+	if b.has(signaturesName) {
+		return fmt.Errorf("%w: signed, and a rewrite would break the signature", ErrUneditable)
 	}
 
-	return out
-}
-
-func seriesValues(s *Series) []string {
-	if s == nil {
-		return nil
+	encrypted, err := b.encrypted()
+	if err != nil {
+		return err
 	}
 
-	return []string{s.Name, s.Index}
-}
-
-func contributorValues(cs []Contributor) []string {
-	var out []string
-	for _, c := range cs {
-		out = append(out, c.Name, c.Role)
+	edits, err := b.edits(changed, func(name string) bool { return encrypted[name] })
+	if err != nil {
+		return err
 	}
 
-	return out
+	return b.replace(edits)
 }
 
-// moved records which fields changed since Open. write and changed both read
-// it, so they always agree.
-type moved struct {
-	title, sortTitle, description, language, authors, series bool
-	publisher, rights, subjects, contributors                bool
-}
-
-func (b *Book) moved() moved {
-	o := b.orig
-
-	return moved{
-		title:        b.Title != o.Title,
-		sortTitle:    b.SortTitle != o.SortTitle,
-		description:  b.Description != o.Description,
-		language:     b.Language != o.Language,
-		authors:      !slices.Equal(b.Authors, o.Authors),
-		series:       !sameSeries(b.Series, o.Series),
-		publisher:    b.Publisher != o.Publisher,
-		rights:       b.Rights != o.Rights,
-		subjects:     !slices.Equal(b.Subjects, o.Subjects),
-		contributors: !slices.Equal(b.Contributors, o.Contributors),
-	}
-}
-
-// changed compares m to the zero value, so a field added to moved needs no
-// change here.
-func (m moved) changed() bool { return m != moved{} }
-
-func sameSeries(a, c *Series) bool {
-	if a == nil || c == nil {
-		return a == c
+// edits returns the new contents of each entry the save rewrites.
+func (b *Book) edits(changed []field, encrypted func(string) bool) (map[string][]byte, error) {
+	p, err := b.parsePackage()
+	if err != nil {
+		return nil, err
 	}
 
-	return *a == *c
-}
+	out := map[string][]byte{}
 
-// write calls the package document's setters for the fields m names. It runs
-// inside Apply, which compares the document before and after to decide whether
-// to update dcterms:modified (§5.5.5).
-func (b *Book) write(d *opf.Package, m moved) {
-	for _, f := range []struct {
-		changed bool
-		set     func()
-	}{
-		// opf.Package.SetTitle says why the sort title is always passed, but
-		// the title only when it changed.
-		{m.title || m.sortTitle, func() { d.SetTitle(b.changedTitle(m), &b.SortTitle) }},
-		{m.description, func() { d.SetDescription(b.Description) }},
-		{m.language, func() { d.SetLanguage(b.Language) }},
-		{m.authors, func() { d.SetAuthors(opfAuthors(b.Authors)) }},
-		{m.series, func() { d.SetSeries((*opf.Series)(b.Series)) }},
-		{m.publisher, func() { d.SetPublisher(b.Publisher) }},
-		{m.rights, func() { d.SetRights(b.Rights) }},
-		{m.subjects, func() { d.SetSubjects(b.Subjects) }},
-		{m.contributors, func() { d.SetContributors(opfContributors(b.Contributors)) }},
-	} {
-		if f.changed {
-			f.set()
+	if len(changed) > 0 {
+		if err := b.metadataEdits(p, changed, encrypted, out); err != nil {
+			return nil, err
 		}
 	}
+
+	if b.newCover != nil {
+		if encrypted(b.cover.path) {
+			return nil, fmt.Errorf("%w: cover %s is encrypted", ErrUneditable, b.cover.path)
+		}
+
+		out[b.cover.path] = b.newCover
+
+		if name, page, ok := b.refitCoverPage(p, encrypted); ok {
+			out[name] = page
+		}
+	}
+
+	return out, nil
 }
 
-// changedTitle is the title when m changes it, and nil otherwise.
-func (b *Book) changedTitle(m moved) *string {
-	if m.title {
-		return &b.Title
+func (b *Book) metadataEdits(p *pkgDoc, changed []field, encrypted func(string) bool, out map[string][]byte) error {
+	if encrypted(b.pkg) {
+		return fmt.Errorf("%w: %s is encrypted", ErrUneditable, b.pkg)
+	}
+
+	for _, f := range changed {
+		f.write(p, &b.Metadata)
+	}
+
+	if p.epub3() {
+		p.touchModified(time.Now())
+	}
+
+	data, err := p.doc.WriteToBytes()
+	if err != nil {
+		return err
+	}
+
+	out[b.pkg] = data
+
+	title := b.saved.Title != b.Title
+	authors := !slices.EqualFunc(b.saved.Authors, b.Authors, func(x, y Author) bool { return x.Name == y.Name })
+
+	if title || authors {
+		if name, data, ok := b.syncNCX(p, title, authors, encrypted); ok {
+			out[name] = data
+		}
 	}
 
 	return nil
 }
 
-// Author, Contributor and Series match opf's types field for field, so they
-// convert directly, and a field added to only one side stops this compiling.
-func opfAuthors(as []Author) []opf.Author {
-	out := make([]opf.Author, len(as))
-	for i, a := range as {
-		out[i] = opf.Author(a)
+// encrypted returns the entries encryption.xml (OCF 3.3 §4.2.6.3.2) marks
+// as encrypted, other than by font obfuscation. Each is listed under its
+// percent-decoded name and as written.
+func (b *Book) encrypted() (map[string]bool, error) {
+	if !b.has(encryptionName) {
+		return nil, nil
 	}
 
-	return out
-}
-
-func opfContributors(cs []Contributor) []opf.Contributor {
-	out := make([]opf.Contributor, len(cs))
-	for i, c := range cs {
-		out[i] = opf.Contributor(c)
+	data, err := b.read(encryptionName, maxEntrySize)
+	if err != nil {
+		return nil, err
 	}
 
-	return out
-}
+	doc, err := xmltree.Parse(data)
+	if err != nil {
+		return nil, fmt.Errorf("%w: %s cannot be read, so which entries it protects is unknown: %w", ErrUneditable, encryptionName, err)
+	}
 
-// refitCoverPage updates the page that displays the cover to the new image's
-// dimensions; package content says why. A candidate page counts only if it
-// references the cover image, so a page that cannot be parsed is skipped.
-func (b *Book) refitCoverPage(enc *ocf.EncryptionInfo, width, height int, replace map[string][]byte) error {
-	for _, entry := range b.pkg.CoverPages(path.Dir(b.PackagePath())) {
-		if !b.has(entry) || enc.IsEncrypted(entry) {
+	out := map[string]bool{}
+
+	for _, ed := range doc.FindElements("//EncryptedData") {
+		method := ed.FindElement("EncryptionMethod")
+		ref := ed.FindElement("CipherData/CipherReference")
+
+		if ref == nil || method != nil && obfuscation[collapse(xmltree.Attr(method, "", "Algorithm"))] {
 			continue
 		}
 
-		data, err := b.ReadEntry(entry)
-		if err != nil {
-			return err
-		}
-
-		page, err := content.Parse(data, entry)
-		if err != nil {
-			continue
-		}
-
-		out, err := page.FitCover(b.coverPath, width, height)
-		if err != nil {
-			return err
-		}
-
-		if out != nil {
-			replace[entry] = out
-			return nil
+		for _, name := range entryNames(collapse(xmltree.Attr(ref, "", "URI"))) {
+			out[name] = true
 		}
 	}
 
-	return nil
+	return out, nil
 }
 
-// syncNCX keeps the NCX's title and authors in step; package ncx says why.
-//
-// An NCX that is encrypted or cannot be parsed is skipped rather than failing
-// the edit. The package document is the authoritative metadata, and failing
-// would leave a book with a broken NCX impossible to edit.
-func (b *Book) syncNCX(enc *ocf.EncryptionInfo, m moved, replace map[string][]byte) error {
-	if !m.title && !m.authors {
-		return nil
-	}
-
-	entry := b.pkg.NCXPath(path.Dir(b.PackagePath()))
-	if entry == "" || !b.has(entry) || enc.IsEncrypted(entry) {
-		return nil
-	}
-
-	data, err := b.ReadEntry(entry)
-	if err != nil {
-		return err
-	}
-	// Logged, not returned: the edit succeeds, and this is the only notice that
-	// the NCX is now out of date.
-	doc, err := ncx.Parse(data)
-	if err != nil {
-		slog.Warn("epub: skipping unreadable NCX; its title and authors will not match the package document",
-			"entry", entry, "error", err)
-
-		return nil
-	}
-
-	title, names := b.ncxChanges(m)
-
-	out, err := doc.Apply(title, names)
+func (b *Book) replace(edits map[string][]byte) error {
+	fi, err := os.Stat(b.path)
 	if err != nil {
 		return err
 	}
 
-	if out != nil {
-		replace[entry] = out
+	tmp, err := os.CreateTemp(filepath.Dir(b.path), SaveTempPattern)
+	if err != nil {
+		return err
 	}
 
-	return nil
+	defer os.Remove(tmp.Name())
+
+	err = b.writeArchive(tmp, edits)
+	if err == nil {
+		err = tmp.Chmod(fi.Mode().Perm())
+	}
+
+	if err == nil {
+		err = tmp.Sync()
+	}
+
+	if closeErr := tmp.Close(); err == nil {
+		err = closeErr
+	}
+
+	if err != nil {
+		return err
+	}
+
+	check, err := Open(tmp.Name())
+	if err != nil {
+		return fmt.Errorf("the rewritten epub does not open: %w", err)
+	}
+
+	check.Close()
+
+	if err := atomicfs.Rename(tmp.Name(), b.path); err != nil {
+		return err
+	}
+
+	return b.reopen()
 }
 
-// ncxChanges returns the title and author names the NCX takes, each nil when
-// m leaves it unchanged.
-func (b *Book) ncxChanges(m moved) (title *string, names []string) {
-	title = b.changedTitle(m)
-	if m.authors {
-		names = make([]string, len(b.Authors))
-		for i, a := range b.Authors {
-			names[i] = a.Name
+// writeArchive copies every entry, raw, except the first of each name in
+// edits, which it rewrites with the original's method and time. mimetype is
+// written first, stored, with no extra field, as OCF 3.3 §4.3.3 requires.
+func (b *Book) writeArchive(w io.Writer, edits map[string][]byte) error {
+	zw := zip.NewWriter(w)
+
+	if err := writeMimetype(zw); err != nil {
+		return err
+	}
+
+	done := map[string]bool{}
+
+	for _, f := range b.zip.File {
+		data, edited := edits[f.Name]
+
+		switch {
+		case f.Name == mimetypeName:
+		case !edited || done[f.Name]:
+			if err := zw.Copy(f); err != nil {
+				return err
+			}
+		default:
+			done[f.Name] = true
+			if err := writeEntry(zw, f, data); err != nil {
+				return err
+			}
 		}
 	}
 
-	return title, names
+	return zw.Close()
 }
 
-// rewrite follows calibre's safe_replace. It:
-//   - writes a conforming mimetype first, as writeMimetype says;
-//   - fails if a key in replace matches no entry, rather than silently
-//     dropping the edit.
-func (b *Book) rewrite(replace map[string][]byte) error {
-	dir := filepath.Dir(b.path)
-
-	tmp, err := os.CreateTemp(dir, SaveTempPattern)
+func writeEntry(zw *zip.Writer, f *zip.File, data []byte) error {
+	w, err := zw.CreateHeader(&zip.FileHeader{
+		Name: f.Name, Comment: f.Comment, Method: f.Method, Modified: f.Modified,
+		ExternalAttrs: f.ExternalAttrs, CreatorVersion: f.CreatorVersion, NonUTF8: f.NonUTF8,
+	})
 	if err != nil {
 		return err
 	}
 
-	tmpPath := tmp.Name()
-	defer os.Remove(tmpPath)
-	defer tmp.Close()
+	_, err = w.Write(data)
 
-	fi, err := b.f.Stat()
-	if err != nil {
-		return err
-	}
-
-	if err := tmp.Chmod(fi.Mode().Perm()); err != nil {
-		return err
-	}
-
-	zw := zip.NewWriter(tmp)
-	defer zw.Close()
-
-	if err := b.a.writeTo(zw, replace); err != nil {
-		return err
-	}
-
-	if err := zw.Close(); err != nil {
-		return err
-	}
-
-	if err := tmp.Sync(); err != nil {
-		return err
-	}
-
-	if err := tmp.Close(); err != nil {
-		return err
-	}
-
-	// Opened before the original is touched, so a zip that will not read back
-	// or a package document that will not parse fails here, and the original
-	// survives.
-	next, err := Open(tmpPath)
-	if err != nil {
-		return fmt.Errorf("rewritten epub failed validation: %w", err)
-	}
-
-	if err := atomicfs.Rename(tmpPath, b.path); err != nil {
-		next.Close()
-		return err
-	}
-
-	// The open handle follows the file through the rename, so next reads the
-	// new file under the original path. b takes the handle over, so it is not
-	// closed here.
-	next.path = b.path
-	b.File.Close()
-	*b = *next
-
-	return nil
+	return err
 }
 
-// coverFormat allows only JPEG and PNG, as calibre does.
-func coverFormat(coverPath string) string {
-	switch strings.ToLower(path.Ext(coverPath)) {
-	case ".jpg", ".jpeg":
-		return "jpeg"
-	case ".png":
-		return "png"
-	default:
-		return ""
+// writeMimetype writes raw, since a stored entry from CreateHeader gets a
+// data descriptor. It has no modification time, which would need an extra
+// field.
+func writeMimetype(zw *zip.Writer) error {
+	data := []byte(epubMimetype)
+	h := &zip.FileHeader{
+		Name: mimetypeName, Method: zip.Store, CRC32: crc32.ChecksumIEEE(data),
+		CompressedSize64: uint64(len(data)), UncompressedSize64: uint64(len(data)),
 	}
+
+	w, err := zw.CreateRaw(h)
+	if err != nil {
+		return err
+	}
+
+	_, err = w.Write(data)
+
+	return err
 }
