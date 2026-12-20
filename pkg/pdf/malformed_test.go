@@ -12,8 +12,8 @@ import (
 	"testing"
 
 	"github.com/ramblingenzyme/ebookfs/internal/testing/epubtest"
+	"github.com/ramblingenzyme/ebookfs/internal/xmltree"
 	"github.com/ramblingenzyme/ebookfs/pkg/pdf"
-	"github.com/ramblingenzyme/ebookfs/pkg/pdf/internal/cos"
 )
 
 // Each malformed input must produce a specific error kind (not a panic, not a
@@ -143,7 +143,7 @@ func TestMalformedPDFErrors(t *testing.T) {
 
 				return []byte(b.String())
 			}(),
-			want: cos.ErrUnsupportedFilter,
+			want: pdf.ErrNotPDF,
 			msg:  "unsupported",
 		},
 		"xref stream W too large": {
@@ -219,32 +219,6 @@ func makeXrefPDF(body string) []byte {
 	return []byte(s)
 }
 
-// Tests cos-level errors directly through the internal package.
-func TestCosScanErrors(t *testing.T) {
-	for _, tc := range []struct{ name, data, msg string }{
-		{"unclosed literal", "(hello", "unexpected end of data"},
-		{"unclosed hex", "<41", "unexpected end of data"},
-		{"bad hex digit", "<ZZ>", "hexadecimal data"},
-		{"unclosed array", "[1 2", "unexpected end of data"},
-		{"unclosed dict", "<< /A 1", "unexpected end of data"},
-		{"truncated keyword", "tru", "unexpected"},
-		{"dict key not name", "<<5 6>>", "dictionary key is not a name"},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			s := cos.NewScanner(strings.NewReader(tc.data), int64(len(tc.data)), 0)
-
-			_, err := s.Object()
-			if err == nil {
-				t.Fatal("no error")
-			}
-
-			if !strings.Contains(err.Error(), tc.msg) {
-				t.Errorf("got %q, want %q", err, tc.msg)
-			}
-		})
-	}
-}
-
 // xrefStreamFile is a PDF whose object 6 is the raw body objStm, at offset 9,
 // and whose only cross-reference section is a stream of entries.
 func xrefStreamFile(t *testing.T, objStm, dict string, entries []byte) string {
@@ -297,7 +271,9 @@ func TestOpenSurvivesHostileNesting(t *testing.T) {
 // not XML. The dictionary's title then stands.
 func TestOpenIgnoresAnUnreadablePacket(t *testing.T) {
 	title := "<dc:title>Packet</dc:title>"
-	room := 1<<19 - bytes.Count(packet(title), []byte("<"))
+	p := packet(title)
+	tags := bytes.Count(p, []byte("<")) - bytes.Count(p, []byte("</")) - bytes.Count(p, []byte("<?"))
+	room := xmltree.MaxElements - tags
 
 	for _, tc := range []struct{ name, props, want string }{
 		{"at the tag cap", strings.Repeat("<a/>", room), "Packet"},

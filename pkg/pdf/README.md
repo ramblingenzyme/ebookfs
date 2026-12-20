@@ -137,3 +137,4 @@ package does too:
 - a truncated Flate stream: whatever decoded is kept
 - cross-reference table entries 19 bytes long instead of 20
 - a missing `endobj`
+- null bytes after the final `%%EOF`, as some file transfers pad

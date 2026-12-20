@@ -12,35 +12,39 @@ the order the data flows. Subjects (multi-valued) and publisher
 `pkg/epub` is a standalone library (see AGENTS.md), so the field goes here only
 as the file states it, with no ebookfs rule attached.
 
-1. **Read and write the OPF.** A single-valued Dublin Core element needs only a
-   getter and a `Set` method on `opf.Package` (`doc.go`). A field with an
-   encoding of its own gets a `field_<name>.go` with `get` and `set`, keeping
-   its EPUB 2 and EPUB 3 branches visible. Add it to `opf.Metadata`.
-2. **Expose it on `epub.Metadata`** (`book.go`), and copy it in `newBook`.
-3. **Add it to `Book.take`, cloning a slice.** A field missing there compares
-   against its zero value, so clearing it is never saved. A slice copied
-   without cloning shares the caller's array, so `Save` misses an in-place
-   change.
-4. **Add it to `moved`, `write` and `representable`** (`save.go`).
-   `moved.changed` needs no edit.
+1. **Expose it on `epub.Metadata`** (`epub.go`), and clone it in
+   `Metadata.clone` if it holds a slice or pointer. A slice left shared with
+   the caller's array hides an in-place change from `Save`.
+2. **Read it** in `readMetadata` (`read.go`). A single-valued Dublin Core
+   element needs only `firstText(p.dcs(...))`. A value the file can hold in
+   several encodings, as the sort name or series can, gets an `inStep`
+   constructor in `instep.go` listing them, and reads through it.
+3. **Write it:** add a row to `fields` (`write.go`). `single` covers a
+   single-valued Dublin Core element. Otherwise give `differs`, `values` and
+   `write`, writing through the `inStep` from step 2 where there is one. A
+   field missing from `fields` is never saved, and `values` is what `Save`
+   checks for characters XML cannot hold.
 
-`TestSaveRoundTripsEveryMetadataField` and
-`TestSaveRefusesAnUnrepresentableCharacter` fill every `Metadata` field by
-reflection, so they fail when any of steps 2–4 is missed.
+`TestEveryFieldRoundTrips` fills every `Metadata` field by reflection, so it
+fails when any of these steps is missed.
 
 ### The pdf format: `pkg/pdf`
 
 A field reaches `pkg/pdf` only if the format has a home for it: a standard
 property, or calibre's namespace where calibre is the de facto standard.
 
-- **Expose it on `pdf.Metadata`** (`book.go`).
-- **Add a row to `fields`** (`metadata.go`), naming its XMP property and
-  form, its information dictionary or catalog key if it has one, and an
-  accessor: `text` for a string, `list` for a slice, or one of its own for
-  another shape, as `series` is. Reading, change detection, cloning and
-  writing all walk that table.
+- **Expose it on `pdf.Metadata`** (`pdf.go`).
+- **Add a row to `fields`** (`pdf.go`), naming its XMP property and form,
+  and its information dictionary or catalog key if it has one: `textField`
+  for a string, `listField` for a slice. Reading, precedence, normalizing,
+  validation and writing all walk that table. A field of another shape,
+  as `Series` is, stays out of it and needs its own code at each of those
+  steps.
+- **Clone it** in `Metadata.clone` if it holds a slice or pointer.
 
-The same two reflection tests in `pkg/pdf` fail when the row is missing.
+`TestEveryFieldRoundTrips` and `TestSaveRefusesAnUnrepresentableCharacter`
+in `pkg/pdf` fill every `Metadata` field by reflection, so they fail when
+the row is missing.
 
 ### The library: `pkg/library`
 

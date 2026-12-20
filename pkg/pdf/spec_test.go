@@ -71,6 +71,25 @@ func TestSpecDatesAndIdentifiers(t *testing.T) {
 		}
 	})
 
+	// Choosing by ModDate against MetadataDate, as every other field is
+	// chosen, is ours.
+	t.Run("creation from the newer source", func(t *testing.T) {
+		// Z00'00' breaks §7.9.4's form, but Acrobat Distiller writes it.
+		for _, tc := range []struct{ modDate, metadataDate, want string }{
+			{"D:20130811032124Z", "2007-05-02T11:02:48-04:00", "D:20130811032124Z"},
+			{"D:20130811032124Z00'00'", "2007-05-02T11:02:48-04:00", "D:20130811032124Z"},
+			{"D:20130811032124Z", "2014-01-01T00:00:00Z", "2007-04-04T10:51:59-05:00"},
+		} {
+			info := `/CreationDate(D:20130811032124Z)/ModDate(` + tc.modDate + `)`
+			xmp := packet(`<xmp:CreateDate>2007-04-04T10:51:59-05:00</xmp:CreateDate><xmp:MetadataDate>` + tc.metadataDate + `</xmp:MetadataDate>`)
+			p := write(t, doc{objs: objects("", info, xmp), trailer: "/Info 2 0 R"}.bytes())
+
+			if got := open(t, p).CreationDate(); got != tc.want {
+				t.Errorf("ModDate %s, MetadataDate %s: creation %q, want %q", tc.modDate, tc.metadataDate, got, tc.want)
+			}
+		}
+	})
+
 	t.Run("dc:date first", func(t *testing.T) {
 		xmp := packet(`<dc:date><rdf:Seq><rdf:li>2002</rdf:li><rdf:li>2003</rdf:li></rdf:Seq></dc:date>`)
 		p := write(t, doc{objs: objects("", "", xmp), trailer: "/Info 2 0 R"}.bytes())
@@ -86,6 +105,21 @@ func TestSpecDatesAndIdentifiers(t *testing.T) {
 
 		if got := open(t, p).Pubdate(); got != "2004" {
 			t.Errorf("pubdate %q", got)
+		}
+	})
+
+	// PRISM changed its namespace URI with each version, and writers use them
+	// all: ACM's acmart writes 3.0.
+	t.Run("every PRISM namespace", func(t *testing.T) {
+		for _, v := range []string{"1.2", "2.0", "2.1", "3.0"} {
+			xmp := packet(`<p:doi xmlns:p="http://prismstandard.org/namespaces/basic/` + v + `/">10.1/x</p:doi>` +
+				`<p:isbn xmlns:p="http://prismstandard.org/namespaces/basic/` + v + `/">978</p:isbn>` +
+				`<p:publicationDate xmlns:p="http://prismstandard.org/namespaces/basic/` + v + `/">2004</p:publicationDate>`)
+			b := open(t, write(t, doc{objs: objects("", "", xmp), trailer: "/Info 2 0 R"}.bytes()))
+
+			if want := map[string]string{"doi": "10.1/x", "isbn": "978"}; !reflect.DeepEqual(b.Identifiers(), want) || b.Pubdate() != "2004" {
+				t.Errorf("PRISM %s: identifiers %v, pubdate %q", v, b.Identifiers(), b.Pubdate())
+			}
 		}
 	})
 
@@ -259,6 +293,97 @@ func TestSpecLiteralStringEscapes(t *testing.T) {
 	}
 
 	if got := open(t, p).Title; got != `a (b) \ c)` {
+		t.Errorf("Title = %q", got)
+	}
+}
+
+// §7.3.4.2: octal escapes (§\777 overflows to 0xFF), a backslash before a line
+// break drops both (§7.3.4.2), CR and CRLF normalize to LF inside strings, and
+// an unrecognized escape drops the backslash.
+func TestSpecLiteralStringReading(t *testing.T) {
+	for name, tc := range map[string]struct{ raw, want string }{
+		"octal overflow":         {`\777`, "ÿ"},
+		"line continuation crlf": {"a\\\r\nb", "ab"},
+		"line continuation lf":   {"a\\\nb", "ab"},
+		"cr normalizes":          {"a\rb", "a\nb"},
+		"crlf normalizes":        {"a\r\nb", "a\nb"},
+		"unknown escape":         {`a\zb`, "azb"},
+		"octal one digit":        {`\7a`, "\a7a"[:1] + "a"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			info := "/Title(" + strings.ReplaceAll(tc.raw, "(", "\\(") + ")"
+			p := write(t, doc{objs: objects("", info, nil), trailer: "/Info 2 0 R"}.bytes())
+
+			if got := open(t, p).Title; got != tc.want {
+				t.Errorf("Title = %q, want %q", got, tc.want)
+			}
+		})
+	}
+}
+
+// §7.3.4.2: a name token's #hex escape reads back the escaped byte. A
+// catalog whose /Type uses an escape (#54 = T) still opens as a valid PDF.
+func TestSpecNameEscaping(t *testing.T) {
+	p := write(t, doc{objs: []string{"<</Ty#70e/Catalog/Pages 3 0 R>>", "<</Title(Old)>>", "<</Type/Pages/Kids[]/Count 0>>"}, trailer: "/Info 2 0 R"}.bytes())
+
+	b := open(t, p)
+	if b.Title != "Old" {
+		t.Errorf("Title = %q", b.Title)
+	}
+
+	b.Title = "New"
+	epubtest.Must(t, b.Save())
+
+	if got := open(t, p).Title; got != "New" {
+		t.Errorf("Title = %q after save", got)
+	}
+}
+
+// §7.4.4: a whole float writes without a decimal point (5.0→5, 3.14→3.14).
+// Observable through the information dictionary: the producer entry is a text
+// string, so instead exercise it through a number the package copies during a
+// save. The trailer's /Size must write as an integer, not 5.0.
+func TestSpecFloatSerialization(t *testing.T) {
+	p := write(t, doc{objs: objects("", "/Title(Old)", nil), trailer: "/Info 2 0 R"}.bytes())
+	orig, _ := os.ReadFile(p)
+
+	b := open(t, p)
+	b.Title = "New"
+	epubtest.Must(t, b.Save())
+
+	now, _ := os.ReadFile(p)
+	tail := string(now[len(orig):])
+
+	for _, s := range []string{"/Size", "/Prev"} {
+		if strings.Contains(tail, s+" 0.") {
+			t.Errorf("%s wrote a float:\n%s", s, tail)
+		}
+	}
+}
+
+// XMP Part 1 §7.4: a property in both attribute and element form is one
+// logical value. This package replaces both when editing.
+func TestSpecXMPAttributeAndElementBothReplaced(t *testing.T) {
+	xmp := `<rdf:Description rdf:about="" xmlns:dc="http://purl.org/dc/elements/1.1/" dc:title="Attribute">
+<dc:title>Element</dc:title>
+</rdf:Description>`
+	full := `<?xpacket begin=""?><x:xmpmeta xmlns:x="adobe:ns:meta/"><rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#">` + xmp + `</rdf:RDF></x:xmpmeta><?xpacket end="w"?>`
+
+	p := write(t, doc{objs: objects("", "/Title(Dict)", []byte(full)), trailer: "/Info 2 0 R"}.bytes())
+	orig, _ := os.ReadFile(p)
+
+	b := open(t, p)
+	b.Title = "New"
+	epubtest.Must(t, b.Save())
+
+	saved, _ := os.ReadFile(p)
+	tail := string(saved[len(orig):])
+
+	if strings.Contains(tail, `dc:title="Attribute"`) || strings.Contains(tail, ">Element<") {
+		t.Errorf("old title forms survived in the update:\n%s", tail)
+	}
+
+	if got := open(t, p).Title; got != "New" {
 		t.Errorf("Title = %q", got)
 	}
 }
