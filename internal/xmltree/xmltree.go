@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"regexp"
 	"slices"
 	"strings"
 	"unicode/utf8"
@@ -37,6 +38,8 @@ func ParseXHTML(data []byte) (*etree.Document, error) {
 }
 
 func parse(data []byte, entities map[string]string, ws etree.WriteSettings) (*etree.Document, error) {
+	data = relabelUTF8(data)
+
 	if err := checkShape(data, entities); err != nil {
 		return nil, err
 	}
@@ -54,6 +57,21 @@ func parse(data []byte, entities map[string]string, ws etree.WriteSettings) (*et
 	}
 
 	return d, nil
+}
+
+var latin1Decl = regexp.MustCompile(`(?i)^<\?xml[^>]*?\sencoding\s*=\s*["'](iso-8859-1|windows-1252)["']`)
+
+// relabelUTF8 corrects the declaration of a UTF-8 document labelled Latin-1 or
+// Windows-1252. An accented letter in either is almost never valid UTF-8, so
+// the bytes are better evidence than the label. That does not hold for every
+// encoding: short GBK text can be valid UTF-8.
+func relabelUTF8(data []byte) []byte {
+	m := latin1Decl.FindSubmatchIndex(data)
+	if m == nil || !utf8.Valid(data) {
+		return data
+	}
+
+	return slices.Concat(data[:m[2]], []byte("UTF-8"), data[m[3]:])
 }
 
 // checkShape enforces the limits before etree allocates a node. Its decoder

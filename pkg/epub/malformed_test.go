@@ -171,6 +171,54 @@ func TestCorruptionNeverPanics(t *testing.T) {
 	}
 }
 
+// EPUB 3.3 §3.9 allows only UTF-8 and UTF-16, but some shipped files label
+// UTF-8 as Latin-1. An edit corrects the label.
+func TestDeclaredEncoding(t *testing.T) {
+	for name, tc := range map[string]struct{ label, rights, want string }{
+		"UTF-8 as Latin-1":      {"iso-8859-1", "\u00a9 Calvino", "\u00a9 Calvino"},
+		"UTF-8 as Windows-1252": {"Windows-1252", "\u00a9 Calvino", "\u00a9 Calvino"},
+		"Latin-1":               {"iso-8859-1", "\xa9 Calvino", ""},
+		"UTF-8 as GBK":          {"gbk", "\u00a9 Calvino", ""},
+	} {
+		t.Run(name, func(t *testing.T) {
+			opf := epubtest.OPF("2.0", `<dc:identifier id="uid">x</dc:identifier><dc:title>T</dc:title><dc:rights>`+tc.rights+`</dc:rights>`)
+			p := filepath.Join(t.TempDir(), "b.epub")
+			epubtest.Write(t, p, epubtest.Bytes(strings.Replace(opf, "UTF-8", tc.label, 1), nil))
+
+			b, err := epub.Open(p)
+			if tc.want == "" {
+				if err == nil {
+					t.Fatalf("opened with rights %q", b.Rights)
+				}
+
+				return
+			}
+
+			epubtest.Must(t, err)
+
+			if b.Rights != tc.want {
+				t.Errorf("rights = %q, want %q", b.Rights, tc.want)
+			}
+
+			b.Title = "New"
+			epubtest.Must(t, b.Save())
+			b.Close()
+
+			b, err = epub.Open(p)
+			epubtest.Must(t, err)
+
+			defer b.Close()
+
+			saved, err := b.ReadEntry(b.PackagePath())
+			epubtest.Must(t, err)
+
+			if b.Rights != tc.want || !strings.HasPrefix(string(saved), `<?xml version="1.0" encoding="UTF-8"?>`) {
+				t.Errorf("after an edit: rights = %q in\n%s", b.Rights, saved)
+			}
+		})
+	}
+}
+
 // A broken or missing NCX is left as it is, and the edit still saves.
 func TestTitleEditSavesPastABadNCX(t *testing.T) {
 	for name, ncx := range map[string]string{"unparseable": "<ncx", "missing": ""} {
