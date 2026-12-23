@@ -804,8 +804,12 @@ func TestExitStatus(t *testing.T) {
 	epubtest.Write(t, cfg, fmt.Appendf(nil, "[library]\nroot = %q\n[server]\nlisten = %q\n[http]\nlisten = %q\n[opds]\nenable = true\n",
 		filepath.Join(dir, "lib"), freeAddr(t), busy.Addr()))
 
+	// start overwrites os.Args, so os.Args[0] may name an installed ebookfs.
+	self, err := os.Executable()
+	epubtest.Must(t, err)
+
 	for _, args := range [][]string{{"-config", filepath.Join(dir, "missing.toml")}, {"-config", cfg}} {
-		cmd := exec.Command(os.Args[0], args...)
+		cmd := exec.Command(self, args...)
 
 		cmd.Env = append(os.Environ(), "EBOOKFS_RUN_MAIN=1")
 
