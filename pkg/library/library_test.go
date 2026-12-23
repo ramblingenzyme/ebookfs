@@ -446,6 +446,7 @@ func TestEveryEditPersists(t *testing.T) {
 		"Status":      new(library.StatusRead),
 		"Rating":      new(4.5),
 		"Cover":       new(epubtest.PNG(3, 2)),
+		"Fields":      (*map[string][]string)(nil), // an epub has none of its own
 	})
 
 	getters := map[string]func(*library.Book) any{
@@ -466,6 +467,9 @@ func TestEveryEditPersists(t *testing.T) {
 		ev := reflect.ValueOf(e)
 		for i := range ev.NumField() {
 			name := ev.Type().Field(i).Name
+			if ev.Field(i).IsNil() {
+				continue
+			}
 
 			get, ok := getters[name]
 			if !ok {
@@ -678,8 +682,9 @@ func (panicky) Setup(string, string) error { panic("setup") }
 
 type recorder struct {
 	library.HookBase
-	events []string
-	setup  error
+	events   []string
+	optional []library.Field
+	setup    error
 }
 
 func (r *recorder) Setup(string, string) error { return r.setup }
@@ -696,16 +701,13 @@ func (r *recorder) PreParse(src, tempDir string) (string, error) {
 	return dst, err
 }
 
-func (r *recorder) PreCommit(bib *library.Bib) error {
-	switch bib.Title {
-	case "Amend":
-		bib.Subjects = append(bib.Subjects, "hooked")
-		bib.Authors = append(bib.Authors, library.Author{Name: "Hook"})
-		bib.Series = &library.Series{Name: "Hooked", Index: "3"}
-		bib.Contributors = []library.Contributor{{Name: "Ed", Role: "edt"}}
-	case "Forbidden":
-		bib.Pubdate = "1999"
-	}
+func (r *recorder) PreCommit(bib *library.Bib, optional []library.Field) error {
+	r.optional = optional
+
+	bib.Subjects = append(bib.Subjects, "hooked")
+	bib.Authors = append(bib.Authors, library.Author{Name: "Hook"})
+	bib.Series = &library.Series{Name: "Hooked", Index: "3"}
+	bib.Contributors = []library.Contributor{{Name: "Ed", Role: "edt"}}
 
 	return nil
 }
@@ -749,8 +751,13 @@ func TestHooks(t *testing.T) {
 		t.Error("PreCommit amendment not written to the file")
 	}
 
-	if _, err := ingest(l, epubtest.Bytes(epubtest.Simple("Forbidden", "A"), nil)); err == nil {
-		t.Error("PreCommit changed a read-only field")
+	want, err := l.OptionalFields(b.Format())
+	if err != nil || !slices.Contains(want, library.FieldSortTitle) || !slices.Equal(r.optional, want) {
+		t.Errorf("PreCommit got fields %v; the library reports %v, %v", r.optional, want, err)
+	}
+
+	if _, err := l.OptionalFields("mobi"); !errors.Is(err, library.ErrUnknownFormat) {
+		t.Errorf("OptionalFields of an unknown format: %v", err)
 	}
 
 	epubtest.Must(t, errOf(l.Edit(b.ID(), library.Edits{Title: new("Renamed")})))
@@ -850,25 +857,42 @@ func TestOpenFailsWithoutItsPaths(t *testing.T) {
 	}
 }
 
-type failingHook struct {
+type abortingHook struct {
 	library.HookBase
 	preParse, preCommit error
+	amend               func(*library.Bib)
 }
 
-func (h failingHook) PreParse(string, string) (string, error) { return "", h.preParse }
-func (h failingHook) PreCommit(*library.Bib) error            { return h.preCommit }
+func (h abortingHook) PreParse(string, string) (string, error) { return "", h.preParse }
 
-func TestIngestHookErrorsAbortIngest(t *testing.T) {
-	for name, h := range map[string]failingHook{
-		"PreParse":  {preParse: errors.New("no")},
-		"PreCommit": {preCommit: errors.New("no")},
+func (h abortingHook) PreCommit(bib *library.Bib, _ []library.Field) error {
+	if h.amend != nil {
+		h.amend(bib)
+	}
+
+	return h.preCommit
+}
+
+// PreCommit's amendments are held to the rules of an edit.
+func TestHooksAbortIngest(t *testing.T) {
+	for name, tc := range map[string]struct {
+		hook abortingHook
+		want string
+	}{
+		"PreParse error":      {abortingHook{preParse: errors.New("refused")}, "refused"},
+		"PreCommit error":     {abortingHook{preCommit: errors.New("refused")}, "refused"},
+		"blank title":         {abortingHook{amend: func(b *library.Bib) { b.Title = "  " }}, "title: "},
+		"repeated author":     {abortingHook{amend: func(b *library.Bib) { b.Authors = append(b.Authors, b.Authors[0]) }}, "authors: "},
+		"undeclared field":    {abortingHook{amend: func(b *library.Bib) { b.Fields = map[string][]string{"volume": {"2"}} }}, "volume: "},
+		"bad series position": {abortingHook{amend: func(b *library.Bib) { b.Series = &library.Series{Name: "S", Index: "one"} }}, "series_index: "},
+		"read-only field":     {abortingHook{amend: func(b *library.Bib) { b.Pubdate = "1999" }}, "pubdate is read-only"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			l := open(t, t.TempDir())
-			epubtest.Must(t, l.AddHook(h))
+			epubtest.Must(t, l.AddHook(tc.hook))
 
-			if _, err := ingest(l, epubtest.Bytes(epubtest.Simple("T", "A"), nil)); err == nil {
-				t.Fatal("Ingest succeeded despite the hook's error")
+			if _, err := ingest(l, epubtest.Bytes(epubtest.Simple("T", "A"), nil)); err == nil || !strings.Contains(err.Error(), tc.want) {
+				t.Errorf("Ingest error = %v, want %q", err, tc.want)
 			}
 
 			if books, err := l.Search(library.Query{}); err != nil || len(books) != 0 {

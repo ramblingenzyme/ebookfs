@@ -48,10 +48,13 @@ type Hook interface {
 	// modifies bib in place, and the library writes the changes into the file,
 	// so a later reindex keeps them.
 	//
-	// Pubdate, Identifiers, CoverPath, OpfSize and CoverSize cannot be written
-	// to the file, and changing one fails the ingest. An amendment an edit
-	// would refuse, such as an empty title, also fails it.
-	PreCommit(bib *Bib) error
+	// optional lists the fields the book's format writes beyond those every
+	// format does, such as the title and authors.
+	//
+	// The ingest fails if a hook sets an optional field that is not listed,
+	// changes Pubdate, Identifiers, CoverPath or CoverSize, or makes a change
+	// an edit would refuse, such as an empty title.
+	PreCommit(bib *Bib, optional []Field) error
 
 	// OnIngested fires after a book is ingested, under the per-book lock.
 	// The hook receives the book, a sidecar root scoped to .sidecar/, and a
@@ -81,7 +84,7 @@ func (HookBase) PreParse(srcPath string, tempDir string) (string, error) {
 	return "", nil
 }
 
-func (HookBase) PreCommit(bib *Bib) error { return nil }
+func (HookBase) PreCommit(bib *Bib, optional []Field) error { return nil }
 
 func (HookBase) OnIngested(book *Book, sidecars *os.Root, openFile func() (Reader, error)) {
 }
@@ -154,7 +157,7 @@ func (s *hookSet) preParse(srcPath string, tempDir string) (string, error) {
 func (s *hookSet) preCommit(f formats.Format, path string, parsed *Bib) (*Bib, error) {
 	amended := cloneBib(*parsed)
 	for _, h := range s.snapshot() {
-		if err := h.PreCommit(&amended); err != nil {
+		if err := h.PreCommit(&amended, f.OptionalFields()); err != nil {
 			return nil, err
 		}
 	}
@@ -164,7 +167,12 @@ func (s *hookSet) preCommit(f formats.Format, path string, parsed *Bib) (*Bib, e
 		return nil, err
 	}
 
-	return f.Rewrite(path, &book.Book{Bib: *parsed}, e)
+	current := &book.Book{Bib: *parsed}
+	if v := formats.Validate(f, e, current); v != nil {
+		return nil, v
+	}
+
+	return f.Rewrite(path, current, e)
 }
 
 // cloneBib copies every slice, map and pointer, so a hook editing in place
@@ -174,6 +182,7 @@ func cloneBib(b book.Bib) book.Bib {
 	b.Subjects = slices.Clone(b.Subjects)
 	b.Contributors = slices.Clone(b.Contributors)
 	b.Identifiers = maps.Clone(b.Identifiers)
+	b.Fields = book.CloneFields(b.Fields)
 
 	if b.Series != nil {
 		s := *b.Series
@@ -183,9 +192,8 @@ func cloneBib(b book.Bib) book.Bib {
 	return b
 }
 
-// bibEdits returns the Edits that turn from into to. A change to a field the
-// epub cannot be written through fails, since indexing it would hold a value
-// the next rebuild drops.
+// bibEdits returns the Edits that turn from into to. A change to a field no
+// format writes fails, since the next rebuild would drop it from the index.
 func bibEdits(from, to book.Bib) (book.Edits, error) {
 	for _, f := range []struct {
 		name string
@@ -197,7 +205,7 @@ func bibEdits(from, to book.Bib) (book.Edits, error) {
 		{"cover size", from.CoverSize == to.CoverSize},
 	} {
 		if !f.same {
-			return book.Edits{}, fmt.Errorf("%s cannot be written to the epub", f.name)
+			return book.Edits{}, fmt.Errorf("%s is read-only", f.name)
 		}
 	}
 
@@ -229,6 +237,10 @@ func bibEdits(from, to book.Bib) (book.Edits, error) {
 		e.Contributors = &to.Contributors
 	}
 
+	if fields := changedFields(from.Fields, to.Fields); len(fields) > 0 {
+		e.Fields = &fields
+	}
+
 	if seriesKey(from.Series) != seriesKey(to.Series) {
 		removed := ""
 		e.Series = &removed
@@ -239,6 +251,22 @@ func bibEdits(from, to book.Bib) (book.Edits, error) {
 	}
 
 	return e, nil
+}
+
+// changedFields returns the entries of to that differ from from's. A name to
+// lacks gets no values, which clears it.
+func changedFields(from, to map[string][]string) map[string][]string {
+	changed := map[string][]string{}
+
+	for _, m := range []map[string][]string{from, to} {
+		for name := range m {
+			if !slices.Equal(from[name], to[name]) {
+				changed[name] = to[name]
+			}
+		}
+	}
+
+	return changed
 }
 
 // seriesKey leaves out the index-assigned ID, which a parse never sets.

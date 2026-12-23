@@ -142,8 +142,18 @@ type Bib struct {
 	Subjects     []string
 	Contributors []Contributor
 	Identifiers  map[string]string
-	CoverPath    string // zip-relative path to cover image; empty if none
-	CoverSize    int64  // cover uncompressed size from zip central directory; 0 if unavailable
+	CoverPath    string              // zip-relative path to cover image; empty if none
+	CoverSize    int64               // cover uncompressed size from zip central directory; 0 if unavailable
+	Fields       map[string][]string // the format's own, such as a comic's volume
+}
+
+func CloneFields(m map[string][]string) map[string][]string {
+	m = maps.Clone(m)
+	for name, values := range m {
+		m[name] = slices.Clone(values)
+	}
+
+	return m
 }
 
 // File identifies the book's file on disk: where it lives, what format it is,
@@ -174,11 +184,6 @@ type Book struct {
 	File
 	Bib
 	Meta Meta
-	// Fields holds values only the book's format gives meaning to, by a name
-	// the format owns; a multi-valued field keeps its values in order. It is
-	// not on Bib because Bib is public API and these are not, yet: no Format
-	// reads or writes them, so today it is always empty.
-	Fields map[string][]string
 }
 
 func NewBook(bib Bib, meta Meta, f File) *Book {

@@ -40,9 +40,19 @@ type (
 	Contributor = book.Contributor
 	Series      = book.SeriesRef
 	Format      = book.Format
+	Field       = book.Field
 )
 
 const FormatEPUB = book.FormatEPUB
+
+const (
+	FieldSortTitle       = book.FieldSortTitle
+	FieldRights          = book.FieldRights
+	FieldAuthorSort      = book.FieldAuthorSort
+	FieldContributors    = book.FieldContributors
+	FieldContributorRole = book.FieldContributorRole
+	FieldCover           = book.FieldCover
+)
 
 // Reader is an open book file. It shows the book as it was when opened.
 type Reader = formats.Reader

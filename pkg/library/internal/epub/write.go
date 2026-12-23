@@ -6,39 +6,24 @@ import (
 )
 
 // Rewrite applies e to the epub at epubPath and returns the book's metadata
-// as read back from the file. Every check runs before anything is written.
-//
-// b.Path is relative to the store root, so the caller passes the full path
-// as epubPath.
-func Rewrite(epubPath string, b *book.Book, e book.Edits) (book.Bib, error) {
-	// Library.Edit validates e too. This catches a caller that skipped it.
-	if v := book.Validate(e, b); v != nil {
-		return book.Bib{}, v
-	}
-
+// as read back from the file.
+func Rewrite(epubPath string, e book.Edits) (*book.Bib, error) {
 	f, err := epubfile.Open(epubPath)
 	if err != nil {
-		return book.Bib{}, err
+		return nil, err
 	}
 	defer f.Close()
 
 	if err := edit(f, e); err != nil {
-		return book.Bib{}, err
+		return nil, err
 	}
 
+	// Save loads the rewritten file into f, so bib reads what it now holds.
 	if err := f.Save(); err != nil {
-		return book.Bib{}, err
+		return nil, err
 	}
 
-	// Read from the file rather than returning b, which came from the index
-	// and may be out of date. Save has already loaded the rewritten file into
-	// f, so this reads from memory.
-	bib, err := bib(f)
-	if err != nil {
-		return book.Bib{}, err
-	}
-
-	return *bib, nil
+	return bib(f)
 }
 
 // edit applies e to f in memory.

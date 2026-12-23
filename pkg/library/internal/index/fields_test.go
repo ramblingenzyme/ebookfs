@@ -75,9 +75,8 @@ func TestIntegerField(t *testing.T) {
 
 func TestStoredFields(t *testing.T) {
 	b := &book.Book{
-		Meta:   book.Meta{ID: 1, Tags: []string{"scifi"}},
-		Bib:    book.Bib{Rights: "MIT", Subjects: []string{"space"}},
-		Fields: map[string][]string{"custom": {"val"}},
+		Meta: book.Meta{ID: 1, Tags: []string{"scifi"}},
+		Bib:  book.Bib{Rights: "MIT", Subjects: []string{"space"}, Fields: map[string][]string{"custom": {"val"}}},
 	}
 
 	m, err := storedFields(b)
@@ -108,8 +107,8 @@ func TestStoredFields(t *testing.T) {
 
 func TestStoredFieldsCollision(t *testing.T) {
 	b := &book.Book{
-		Meta:   book.Meta{ID: 1},
-		Fields: map[string][]string{"tags": {"from-format"}},
+		Meta: book.Meta{ID: 1},
+		Bib:  book.Bib{Fields: map[string][]string{"tags": {"from-format"}}},
 	}
 
 	_, err := storedFields(b)

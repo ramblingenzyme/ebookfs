@@ -116,6 +116,17 @@ func (l *Library) get(id int64) (*book.Book, error) {
 	return b, nil
 }
 
+// OptionalFields returns the fields f writes beyond those every format does. An
+// edit that sets any other optional field is refused.
+func (l *Library) OptionalFields(f Format) ([]Field, error) {
+	impl, err := l.formats.ByFormat(f)
+	if err != nil {
+		return nil, err
+	}
+
+	return impl.OptionalFields(), nil
+}
+
 func (l *Library) Content(id int64) (Reader, error) {
 	b, err := l.get(id)
 	if err != nil {
@@ -163,16 +174,15 @@ func (l *Library) Update(id int64, fn func(*Book) *Edits) (b *Book, changed bool
 		return snapshot, false, nil
 	}
 
-	// Validated here, the one enforcement point, since a meta-only edit never
-	// reaches the epub rewrite.
-	e := ep.Normalized()
-	if v := book.Validate(e, current); v != nil {
-		return nil, false, v
-	}
-
 	impl, err := l.formats.ByFormat(current.Format)
 	if err != nil {
 		return nil, false, err
+	}
+
+	// Rewrite does not validate, and a meta-only edit never reaches it.
+	e := ep.Normalized()
+	if v := formats.Validate(impl, e, current); v != nil {
+		return nil, false, v
 	}
 
 	op, err := l.index.MarkPending()

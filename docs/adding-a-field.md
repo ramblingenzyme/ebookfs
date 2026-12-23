@@ -5,6 +5,13 @@ the places it must be added fail silently when missed. This is the list, in
 the order the data flows. Subjects (multi-valued) and publisher
 (single-valued) are the worked examples to copy.
 
+## A format's own field
+
+A value only one format holds, such as a comic's volume, needs no change to the
+library or the index. The format names it in `OptionalFields`, fills it in `Bib.Fields`
+in `Parse`, and applies it from `Edits.Fields` in `Rewrite`. The name may not be
+one the index already uses (`bookFields` in `fields.go`).
+
 ## A book metadata field
 
 ### The epub format: `pkg/epub`
@@ -52,11 +59,15 @@ the row is missing.
 6. **`book.Edits`** (`pkg/library/internal/book/edits.go`): add the pointer field.
    `HasBibEdits` counts a new field as an OPF edit by itself. A field stored in
    `meta.toml` instead must be cleared there, or every edit of it opens the
-   epub, and a signed epub refuses it.
+   epub, and a signed epub refuses it. A field some format cannot write gets a
+   `Field` constant and a row in `Edits.OptionalFields`, and each format that
+   does write it lists it in its own `OptionalFields`. Without the row, a format
+   that lacks the field accepts the edit and loses it.
 7. **`Validate`**: reject what the index or a path cannot hold. A multi-valued
    field rejects repeats, since the index keys each entry on (book, value).
    Keep frontend rules out of it: a value a view cannot list is the view's to
-   skip, not the library's to refuse.
+   skip, not the library's to refuse. A value only some formats cannot hold is
+   refused in those formats' `Check`.
 8. **The translation layer** (`pkg/library/internal/epub`): read it in `bib`
    (`parse.go`), and apply it in `apply` (`write.go`). Add a multi-valued
    field to `dropRepeats` (`pkg/library/internal/formats/formats.go`), so a

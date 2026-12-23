@@ -328,7 +328,7 @@ Closed: Thu, 17 Dec 2026 20:16:30 +1100
 Created: Sun, 20 Dec 2026 13:58:08 +1100
 Id: dx4f
 Title: Formats declare the book fields they write
-Status: ToDo
+Status: Done
 Type: Subtask
 Priority: P1
 Parent: vwk9
@@ -336,6 +336,9 @@ Description: Each format declares which fields outside the core it writes, its o
 Label: library
 BlockedBy: szsx
 Note: 2026-12-23 21:04 The epub adapter's own validation is the only check on what a pre-commit hook amends. Moving the edit checks ahead of opening the file has to cover the hook path too, or a new format lets a hook write an empty title.
+Note: 2026-12-23 21:07 Order, with a review after each: move the existing checks out of the epub adapter; field declarations and value checks per format; format-owned fields in edits; the hook interface last, so its signature breaks once.
+Note: 2026-12-23 21:41 Formats declare their optional fields and check values; edits and hooks go through one validation before the file is opened. A format's own field has not been written to a real file and read back yet, since only CBZ will have one.
+Closed: Wed, 23 Dec 2026 21:41:00 +1100
 
 Created: Sun, 20 Dec 2026 13:59:02 +1100
 Id: nfh3
@@ -346,6 +349,7 @@ Priority: P1
 Parent: vwk9
 Description: Each format chooses the directory its books are grouped under and what makes two of them duplicates, by the rules in ADR-0041. An edit to a comic's series, volume or issue number moves its directory. The check for a book on disk but not indexed looks only within one format today, and has to cover them all.
 Label: library
+BlockedBy: dx4f
 
 Created: Wed, 23 Dec 2026 20:44:28 +1100
 Id: ytrh

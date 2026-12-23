@@ -2,6 +2,7 @@ package epub
 
 import (
 	"errors"
+	"fmt"
 
 	epubfile "github.com/ramblingenzyme/ebookfs/pkg/epub"
 	"github.com/ramblingenzyme/ebookfs/pkg/library/internal/book"
@@ -15,6 +16,24 @@ type epubFormat struct{}
 func NewFormat() formats.Format { return epubFormat{} }
 
 func (epubFormat) Format() book.Format { return book.FormatEPUB }
+
+func (epubFormat) OptionalFields() []book.Field {
+	return []book.Field{
+		book.FieldSortTitle, book.FieldRights, book.FieldAuthorSort,
+		book.FieldContributors, book.FieldContributorRole, book.FieldCover,
+	}
+}
+
+func (epubFormat) Check(e book.Edits) []book.FieldError {
+	if e.SeriesIndex != nil && !seriesIndexPattern.MatchString(*e.SeriesIndex) {
+		return []book.FieldError{{
+			Field:   "series_index",
+			Message: fmt.Sprintf("invalid series index %q: must be a number, or decimal-separated numbers such as 2.2.1", *e.SeriesIndex),
+		}}
+	}
+
+	return nil
+}
 
 func (epubFormat) Detect(path string) (bool, error) {
 	f, err := epubfile.OpenFile(path)
@@ -35,13 +54,8 @@ func (epubFormat) Parse(path string) (*book.Bib, error) {
 	return Parse(path)
 }
 
-func (epubFormat) Rewrite(path string, current *book.Book, e book.Edits) (*book.Bib, error) {
-	bib, err := Rewrite(path, current, e)
-	if err != nil {
-		return nil, err
-	}
-
-	return &bib, nil
+func (epubFormat) Rewrite(path string, _ *book.Book, e book.Edits) (*book.Bib, error) {
+	return Rewrite(path, e)
 }
 
 func (epubFormat) Open(path, coverPath string) (formats.Reader, error) {

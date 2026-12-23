@@ -66,6 +66,9 @@ func (b *ImmutableBook) Contributors() []Contributor { return slices.Clone(b.inn
 
 func (b *ImmutableBook) Identifiers() map[string]string { return maps.Clone(b.inner.Identifiers) }
 
+// Fields returns the format's own fields, such as a comic's volume.
+func (b *ImmutableBook) Fields() map[string][]string { return CloneFields(b.inner.Fields) }
+
 func (b *ImmutableBook) CoverPath() string { return b.inner.CoverPath }
 
 func (b *ImmutableBook) CoverSize() int64 { return b.inner.CoverSize }

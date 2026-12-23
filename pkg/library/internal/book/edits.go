@@ -2,8 +2,9 @@ package book
 
 import (
 	"fmt"
+	"maps"
 	"math"
-	"regexp"
+	"slices"
 	"strings"
 
 	"golang.org/x/text/language"
@@ -35,6 +36,7 @@ type Edits struct {
 	SeriesIndex  *string
 	Subjects     *[]string
 	Contributors *[]Contributor
+	Fields       *map[string][]string // the format's own; a name with no values is cleared
 
 	Cover *[]byte
 
@@ -72,6 +74,53 @@ func (e Edits) HasBibEdits() bool {
 }
 
 func (e Edits) HasCoverEdit() bool { return e.Cover != nil }
+
+// Field names a field only some formats write (ADR-0040). A format's own fields
+// have no constant here.
+type Field string
+
+const (
+	FieldSortTitle       Field = "sort_title"
+	FieldRights          Field = "rights"
+	FieldAuthorSort      Field = "author_sort"
+	FieldContributors    Field = "contributors"
+	FieldContributorRole Field = "contributor_role"
+	FieldCover           Field = "cover"
+)
+
+// OptionalFields returns the fields outside the core that e gives a value.
+// Clearing one does not count, since a format without it loses nothing. Every
+// name in e.Fields counts, so a misspelled one is refused.
+func (e Edits) OptionalFields() []Field {
+	var fields []Field
+
+	add := func(f Field, set bool) {
+		if set {
+			fields = append(fields, f)
+		}
+	}
+	add(FieldSortTitle, deref(e.SortTitle) != "")
+	add(FieldRights, deref(e.Rights) != "")
+	add(FieldAuthorSort, slices.ContainsFunc(deref(e.Authors), func(a Author) bool { return a.SortName != "" }))
+	add(FieldContributors, len(deref(e.Contributors)) > 0)
+	add(FieldContributorRole, slices.ContainsFunc(deref(e.Contributors), func(c Contributor) bool { return c.Role != "" }))
+	add(FieldCover, e.Cover != nil)
+
+	for _, name := range slices.Sorted(maps.Keys(deref(e.Fields))) {
+		add(Field(name), true)
+	}
+
+	return fields
+}
+
+// deref returns the zero value for nil.
+func deref[T any](p *T) T {
+	if p == nil {
+		p = new(T)
+	}
+
+	return *p
+}
 
 // FieldError pairs a field name with a human-readable validation error message,
 // so frontends can display feedback next to the relevant field.
@@ -116,6 +165,8 @@ type fieldValidator struct {
 	validate func() string // returns error message or ""
 }
 
+// Validate applies the rules every format shares. formats.Validate adds those
+// of the book's own format.
 func Validate(e Edits, b *Book) *ValidationError {
 	validators := []fieldValidator{
 		{"status", e.validateStatus},
@@ -126,6 +177,7 @@ func Validate(e Edits, b *Book) *ValidationError {
 		{"subjects", e.validateSubjects},
 		{"contributors", e.validateContributors},
 		{"language", e.validateLanguage},
+		{"fields", e.validateFields},
 		{"cover", func() string { return e.validateCover(b) }},
 		{"series_index", func() string { return e.validateSeriesIndex(b) }},
 	}
@@ -294,6 +346,19 @@ func (e Edits) validateLanguage() string {
 	return ""
 }
 
+// validateFields refuses a name that Edits has a field for, which a format
+// would accept and then ignore.
+func (e Edits) validateFields() string {
+	for name := range deref(e.Fields) {
+		switch Field(name) {
+		case FieldSortTitle, FieldRights, FieldAuthorSort, FieldContributors, FieldContributorRole, FieldCover:
+			return fmt.Sprintf("%q is not a format's own field", name)
+		}
+	}
+
+	return ""
+}
+
 func (e Edits) validateCover(b *Book) string {
 	if e.Cover == nil {
 		return ""
@@ -310,22 +375,10 @@ func (e Edits) validateCover(b *Book) string {
 	return ""
 }
 
-// seriesIndexPattern is EPUB 3.3 Appendix D.3.7's allowed value: "A single
-// xsd:unsignedInt or series of decimal-separated numbers (e.g., 1 or 2.2.1)."
-var seriesIndexPattern = regexp.MustCompile(`^[0-9]+(\.[0-9]+)*$`)
-
-// ValidSeriesIndex reports whether s is a well-formed series position. It is
-// exported so the epub reader can apply the same grammar it validates edits
-// against, rather than keeping a second opinion about what a position is.
-func ValidSeriesIndex(s string) bool { return seriesIndexPattern.MatchString(s) }
-
+// validateSeriesIndex leaves the position's syntax to the format.
 func (e Edits) validateSeriesIndex(b *Book) string {
 	if e.SeriesIndex == nil {
 		return ""
-	}
-
-	if !ValidSeriesIndex(*e.SeriesIndex) {
-		return fmt.Sprintf("invalid series index %q: must be a number, or decimal-separated numbers such as 2.2.1", *e.SeriesIndex)
 	}
 
 	switch {

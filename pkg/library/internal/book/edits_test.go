@@ -1,9 +1,13 @@
 package book
 
 import (
+	"reflect"
+	"slices"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/ramblingenzyme/ebookfs/internal/testing/filltest"
 )
 
 func TestHasBibEdits(t *testing.T) {
@@ -21,6 +25,34 @@ func TestHasBibEdits(t *testing.T) {
 	for _, tc := range tests {
 		if got := tc.e.HasBibEdits(); got != tc.want {
 			t.Errorf("HasBibEdits(%+v) = %v, want %v", tc.e, got, tc.want)
+		}
+	}
+}
+
+// A format that cannot write a field missing from both accepts it, then loses it.
+func TestEveryEditFieldIsCoreOrOptional(t *testing.T) {
+	core := []string{
+		"Title", "Authors", "Series", "SeriesIndex", "Language", "Publisher", "Description", "Subjects",
+		"Status", "Rating", "Tags", // held in meta.toml, whatever the format
+	}
+
+	var all Edits
+	filltest.Fill(&all, map[string]any{"Authors.ID": int64(0), "Rating": new(4.5), "Cover": new([]byte{1}), "Fields": &map[string][]string{"volume": {"1"}}})
+
+	v := reflect.ValueOf(all)
+	for i := range v.NumField() {
+		var e Edits
+		reflect.ValueOf(&e).Elem().Field(i).Set(v.Field(i))
+
+		if name := v.Type().Field(i).Name; !slices.Contains(core, name) && len(e.OptionalFields()) == 0 {
+			t.Errorf("Edits.%s is neither core nor reported by OptionalFields", name)
+		}
+	}
+
+	for _, f := range all.OptionalFields() {
+		own := f == "volume"
+		if v := Validate(Edits{Fields: &map[string][]string{string(f): {"x"}}}, &Book{}); (v == nil) != own {
+			t.Errorf("%s set through Edits.Fields: %v", f, v)
 		}
 	}
 }

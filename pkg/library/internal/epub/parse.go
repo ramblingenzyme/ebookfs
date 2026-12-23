@@ -11,6 +11,7 @@ package epub
 
 import (
 	"errors"
+	"regexp"
 
 	epubfile "github.com/ramblingenzyme/ebookfs/pkg/epub"
 	"github.com/ramblingenzyme/ebookfs/pkg/library/internal/book"
@@ -58,7 +59,7 @@ func bib(b *epubfile.Book) (*book.Bib, error) {
 
 	if b.Series != nil {
 		index := b.Series.Index
-		if !book.ValidSeriesIndex(index) {
+		if !seriesIndexPattern.MatchString(index) {
 			index = "1"
 		}
 
@@ -67,6 +68,10 @@ func bib(b *epubfile.Book) (*book.Bib, error) {
 
 	return bib, nil
 }
+
+// seriesIndexPattern is EPUB 3.3 Appendix D.3.7's allowed value: "A single
+// xsd:unsignedInt or series of decimal-separated numbers (e.g., 1 or 2.2.1)."
+var seriesIndexPattern = regexp.MustCompile(`^[0-9]+(\.[0-9]+)*$`)
 
 func usable(b *epubfile.Book) error {
 	if b.Title == "" {

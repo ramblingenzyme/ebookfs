@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"slices"
 
 	"github.com/ramblingenzyme/ebookfs/internal/sliceutil"
 	"github.com/ramblingenzyme/ebookfs/pkg/library/internal/book"
@@ -51,6 +52,14 @@ type Format interface {
 	// Format returns the enum value that identifies this format.
 	Format() book.Format
 
+	// OptionalFields returns the fields the format writes beyond the core ones,
+	// its own included.
+	OptionalFields() []book.Field
+
+	// Check returns a fault for each value the format cannot hold in a field it
+	// writes.
+	Check(e book.Edits) []book.FieldError
+
 	// Detect reports whether path is a file of this format. Implementations
 	// read only enough of the file to distinguish it from other formats. A
 	// file of this format that is broken still reports true, so Parse can
@@ -66,8 +75,8 @@ type Format interface {
 	Parse(path string) (*book.Bib, error)
 
 	// Rewrite applies edits to the file at path and returns the updated Bib,
-	// which may hold repeats as Parse's may. The Registry calls an
-	// implementation only when e sets a field the file carries.
+	// repeats and all. The caller has passed e through Validate, and the
+	// Registry skips an edit that sets no field the file carries.
 	//
 	// Returns ErrUnsupported if the format does not support in-place edits.
 	Rewrite(path string, current *book.Book, e book.Edits) (*book.Bib, error)
@@ -80,6 +89,30 @@ type Format interface {
 	// a crash during Rewrite leaves beside the original. Formats that do not
 	// rewrite return "".
 	TempPattern() string
+}
+
+// Validate reports every fault in e, an edit of b: the library's rules, then
+// those of b's format f. It does not open the file.
+func Validate(f Format, e book.Edits, b *book.Book) *book.ValidationError {
+	var ve book.ValidationError
+	if v := book.Validate(e, b); v != nil {
+		ve = *v
+	}
+
+	optional := f.OptionalFields()
+	for _, field := range e.OptionalFields() {
+		if !slices.Contains(optional, field) {
+			ve = append(ve, book.FieldError{Field: string(field), Message: fmt.Sprintf("cannot be written to %s files", f.Format())})
+		}
+	}
+
+	ve = append(ve, f.Check(e)...)
+
+	if len(ve) == 0 {
+		return nil
+	}
+
+	return &ve
 }
 
 // adapter renames Format for embedding, since a field named Format would hide
