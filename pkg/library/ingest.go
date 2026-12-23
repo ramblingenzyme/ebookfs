@@ -168,7 +168,7 @@ func (l *Library) parse(path string) (formats.Format, *book.Bib, error) {
 		return nil, nil, err
 	}
 
-	bib, err := f.Parse(path)
+	bib, err := formats.Parse(f, path)
 	if err != nil && !formats.IsIO(err) {
 		err = fmt.Errorf("%w: %w", formats.ErrInvalidBook, err)
 	}

@@ -45,9 +45,9 @@ func IsIO(err error) bool {
 	return errors.As(err, &pe)
 }
 
-// Format encapsulates the operations that differ per book-file format. A
-// Registry adds the rules every format shares, so an implementation only
-// translates.
+// Format encapsulates the operations that differ per book-file format. The
+// library calls Parse and Rewrite through this package's functions of those
+// names, which add the rules every format shares.
 type Format interface {
 	// Format returns the enum value that identifies this format.
 	Format() book.Format
@@ -69,17 +69,15 @@ type Format interface {
 	// registry does not open the file repeatedly. Parse must match.
 	Detect(path string) (bool, error)
 
-	// Parse reads the bibliographic metadata from the file at path. An
-	// implementation may leave repeated list values in, for the Registry to
-	// drop.
+	// Parse reads the bibliographic metadata from the file at path. It may
+	// leave repeated list values in.
 	Parse(path string) (*book.Bib, error)
 
 	// Rewrite applies edits to the file at path and returns the updated Bib,
-	// repeats and all. The caller has passed e through Validate, and the
-	// Registry skips an edit that sets no field the file carries.
+	// which may hold repeats as Parse's may.
 	//
 	// Returns ErrUnsupported if the format does not support in-place edits.
-	Rewrite(path string, current *book.Book, e book.Edits) (*book.Bib, error)
+	Rewrite(path string, e book.Edits) (*book.Bib, error)
 
 	// Open opens the file at path for content access. coverPath is
 	// Bib.CoverPath, or "" if the book has no cover.
@@ -115,15 +113,9 @@ func Validate(f Format, e book.Edits, b *book.Book) *book.ValidationError {
 	return &ve
 }
 
-// adapter renames Format for embedding, since a field named Format would hide
-// the Format method.
-type adapter = Format
-
-// shared applies the rules common to every format around an adapter.
-type shared struct{ adapter }
-
-func (s shared) Parse(path string) (*book.Bib, error) {
-	bib, err := s.adapter.Parse(path)
+// Parse reads the file at path with f, and drops repeated list values.
+func Parse(f Format, path string) (*book.Bib, error) {
+	bib, err := f.Parse(path)
 	if err != nil {
 		return nil, err
 	}
@@ -133,14 +125,15 @@ func (s shared) Parse(path string) (*book.Bib, error) {
 	return bib, nil
 }
 
-// Rewrite returns current's Bib without opening the file when e sets no field
-// the file carries. A signed file would refuse even an edit of its tags otherwise.
-func (s shared) Rewrite(path string, current *book.Book, e book.Edits) (*book.Bib, error) {
+// Rewrite applies e, which has passed Validate, to the file at path with f. It
+// returns current's Bib without opening the file when e sets no field the file
+// carries. A signed file would refuse even an edit of its tags otherwise.
+func Rewrite(f Format, path string, current *book.Book, e book.Edits) (*book.Bib, error) {
 	if !e.HasCoverEdit() && !e.HasBibEdits() {
 		return &current.Bib, nil
 	}
 
-	bib, err := s.adapter.Rewrite(path, current, e)
+	bib, err := f.Rewrite(path, e)
 	if err != nil {
 		return nil, err
 	}
@@ -165,12 +158,7 @@ type Registry struct {
 // NewRegistry creates a Registry with the given formats in priority order
 // (stricter Detect checks first).
 func NewRegistry(fs ...Format) *Registry {
-	r := &Registry{}
-	for _, f := range fs {
-		r.formats = append(r.formats, shared{f})
-	}
-
-	return r
+	return &Registry{formats: fs}
 }
 
 // ByFormat returns the Format implementation for the given enum value, or an

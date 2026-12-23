@@ -192,7 +192,7 @@ func (l *Library) Update(id int64, fn func(*Book) *Edits) (b *Book, changed bool
 
 	meta := applyMeta(current.Meta, e)
 
-	bib, err := impl.Rewrite(l.store.AbsPath(current.Path), current, e)
+	bib, err := formats.Rewrite(impl, l.store.AbsPath(current.Path), current, e)
 	if err != nil {
 		op.Cancel()
 		slog.Error("edit: rewrite failed", "book_id", current.Meta.ID, "title", current.Title, "error", err)

@@ -857,15 +857,15 @@ func TestOpenFailsWithoutItsPaths(t *testing.T) {
 	}
 }
 
-type abortingHook struct {
+type stubHook struct {
 	library.HookBase
 	preParse, preCommit error
 	amend               func(*library.Bib)
 }
 
-func (h abortingHook) PreParse(string, string) (string, error) { return "", h.preParse }
+func (h stubHook) PreParse(string, string) (string, error) { return "", h.preParse }
 
-func (h abortingHook) PreCommit(bib *library.Bib, _ []library.Field) error {
+func (h stubHook) PreCommit(bib *library.Bib, _ []library.Field) error {
 	if h.amend != nil {
 		h.amend(bib)
 	}
@@ -876,16 +876,16 @@ func (h abortingHook) PreCommit(bib *library.Bib, _ []library.Field) error {
 // PreCommit's amendments are held to the rules of an edit.
 func TestHooksAbortIngest(t *testing.T) {
 	for name, tc := range map[string]struct {
-		hook abortingHook
+		hook stubHook
 		want string
 	}{
-		"PreParse error":      {abortingHook{preParse: errors.New("refused")}, "refused"},
-		"PreCommit error":     {abortingHook{preCommit: errors.New("refused")}, "refused"},
-		"blank title":         {abortingHook{amend: func(b *library.Bib) { b.Title = "  " }}, "title: "},
-		"repeated author":     {abortingHook{amend: func(b *library.Bib) { b.Authors = append(b.Authors, b.Authors[0]) }}, "authors: "},
-		"undeclared field":    {abortingHook{amend: func(b *library.Bib) { b.Fields = map[string][]string{"volume": {"2"}} }}, "volume: "},
-		"bad series position": {abortingHook{amend: func(b *library.Bib) { b.Series = &library.Series{Name: "S", Index: "one"} }}, "series_index: "},
-		"read-only field":     {abortingHook{amend: func(b *library.Bib) { b.Pubdate = "1999" }}, "pubdate is read-only"},
+		"PreParse error":      {stubHook{preParse: errors.New("refused")}, "refused"},
+		"PreCommit error":     {stubHook{preCommit: errors.New("refused")}, "refused"},
+		"blank title":         {stubHook{amend: func(b *library.Bib) { b.Title = "  " }}, "title: "},
+		"repeated author":     {stubHook{amend: func(b *library.Bib) { b.Authors = append(b.Authors, b.Authors[0]) }}, "authors: "},
+		"undeclared field":    {stubHook{amend: func(b *library.Bib) { b.Fields = map[string][]string{"volume": {"2"}} }}, "volume: "},
+		"bad series position": {stubHook{amend: func(b *library.Bib) { b.Series = &library.Series{Name: "S", Index: "one"} }}, "series_index: "},
+		"read-only field":     {stubHook{amend: func(b *library.Bib) { b.Pubdate = "1999" }}, "pubdate is read-only"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			l := open(t, t.TempDir())
@@ -1125,24 +1125,33 @@ func TestBooksHandedOutNeverChange(t *testing.T) {
 	}
 }
 
-// ADR-0037. A title edit rewrites the file without touching its repeats, so
-// the record read back after it needs the rule as much as a parse does.
+// ADR-0037, wherever the library reads a file. An edit leaves the repeats of
+// the fields it does not name.
 func TestRepeatedValuesCountOnce(t *testing.T) {
 	l := open(t, t.TempDir())
-	ingested := mustIngest(t, l, epubtest.OPF("2.0", `<dc:title>T</dc:title>
+	opf := epubtest.OPF("2.0", `<dc:title>T</dc:title>
 <dc:creator>B</dc:creator><dc:creator>A</dc:creator><dc:creator>B</dc:creator>
 <dc:subject>y</dc:subject><dc:subject>x</dc:subject><dc:subject>y</dc:subject>
-<dc:contributor opf:role="edt">C</dc:contributor><dc:contributor opf:role="ill">C</dc:contributor><dc:contributor opf:role="edt">C</dc:contributor>`))
+<dc:contributor opf:role="edt">C</dc:contributor><dc:contributor opf:role="ill">C</dc:contributor><dc:contributor opf:role="edt">C</dc:contributor>`)
+	ingested := mustIngest(t, l, opf)
 
 	edited, err := l.Edit(ingested.ID(), library.Edits{Title: new("New")})
 	epubtest.Must(t, err)
+
+	epubtest.Must(t, l.Reindex())
+
+	reindexed, err := l.Get(ingested.ID())
+	epubtest.Must(t, err)
+
+	epubtest.Must(t, l.AddHook(stubHook{amend: func(b *library.Bib) { b.Publisher = "P" }}))
+	amended := mustIngest(t, l, opf)
 
 	want := []any{
 		[]library.Author{{Name: "B"}, {Name: "A"}},
 		[]string{"y", "x"},
 		[]library.Contributor{{Name: "C", Role: "edt"}, {Name: "C", Role: "ill"}},
 	}
-	for stage, b := range map[string]*library.Book{"ingested": ingested, "edited": edited} {
+	for stage, b := range map[string]*library.Book{"ingested": ingested, "edited": edited, "reindexed": reindexed, "amended": amended} {
 		if got := []any{b.Authors(), b.Subjects(), b.Contributors()}; !reflect.DeepEqual(got, want) {
 			t.Errorf("%s: %v, want %v", stage, got, want)
 		}

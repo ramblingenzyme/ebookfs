@@ -172,7 +172,7 @@ func (s *hookSet) preCommit(f formats.Format, path string, parsed *Bib) (*Bib, e
 		return nil, v
 	}
 
-	return f.Rewrite(path, current, e)
+	return formats.Rewrite(f, path, current, e)
 }
 
 // cloneBib copies every slice, map and pointer, so a hook editing in place

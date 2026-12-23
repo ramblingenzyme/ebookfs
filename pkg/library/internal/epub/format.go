@@ -54,7 +54,7 @@ func (epubFormat) Parse(path string) (*book.Bib, error) {
 	return Parse(path)
 }
 
-func (epubFormat) Rewrite(path string, _ *book.Book, e book.Edits) (*book.Bib, error) {
+func (epubFormat) Rewrite(path string, e book.Edits) (*book.Bib, error) {
 	return Rewrite(path, e)
 }
 

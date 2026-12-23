@@ -222,7 +222,7 @@ func scanEntry(files *store.Store, s *scanState, known map[string]book.PathInfo,
 	}
 
 	start = time.Now()
-	bib, err := f.Parse(files.AbsPath(e.Path))
+	bib, err := formats.Parse(f, files.AbsPath(e.Path))
 	parseDur = time.Since(start)
 
 	if err != nil {
