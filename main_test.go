@@ -176,6 +176,41 @@ func (p ninePClient) crawl(root string) (files int) {
 	return files
 }
 
+// A client that caches compares versions to tell whether a file changed, and
+// Linux v9fs caches nothing at version 0, which generated files keep.
+func (p ninePClient) versions(t *testing.T, edited, other string) {
+	version := func(name string) uint32 {
+		st, err := p.fs.Stat(name)
+		epubtest.Must(t, err)
+
+		return st.Qid.Vers
+	}
+
+	before := map[string]uint32{}
+
+	for _, dir := range []string{edited, other} {
+		for _, name := range p.ls(dir) {
+			if before[dir+name] = version(dir + name); before[dir+name] == 0 {
+				t.Errorf("%s has version 0", dir+name)
+			}
+		}
+	}
+
+	epubtest.Must(t, p.write(edited+"publisher", "Viking", false, true))
+
+	for name, old := range before {
+		if got := version(name); strings.HasPrefix(name, edited) != (got > old) {
+			t.Errorf("%s went from version %d to %d on an edit to %s", name, old, got, edited)
+		}
+	}
+
+	for _, name := range []string{"/ctl", "/log", "/stats"} {
+		if got := version(name); got != 0 {
+			t.Errorf("generated %s has version %d", name, got)
+		}
+	}
+}
+
 func (p ninePClient) test(t *testing.T) {
 	p.t = t
 	if got := p.ls("/books"); !slices.Equal(got, []string{"A1", "A2", "Dune", "Dune (4)", "Emma", "Gone"}) {
@@ -224,6 +259,8 @@ func (p ninePClient) test(t *testing.T) {
 			t.Errorf("%s = %q after writing %q", fields[i], got, fields[i+1])
 		}
 	}
+
+	p.versions(t, dune, "/books/Emma/")
 
 	for _, name := range []string{"title", "cover.png"} {
 		data := p.read(dune + name)
