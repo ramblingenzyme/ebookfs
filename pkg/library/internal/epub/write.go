@@ -6,16 +6,11 @@ import (
 )
 
 // Rewrite applies e to the epub at epubPath and returns the book's metadata
-// as read back from the file. If e names no field, it returns b.Bib without
-// opening the file. Every check runs before anything is written.
+// as read back from the file. Every check runs before anything is written.
 //
 // b.Path is relative to the store root, so the caller passes the full path
 // as epubPath.
 func Rewrite(epubPath string, b *book.Book, e book.Edits) (book.Bib, error) {
-	if !e.HasCoverEdit() && !e.HasBibEdits() {
-		return b.Bib, nil
-	}
-
 	// Library.Edit validates e too. This catches a caller that skipped it.
 	if v := book.Validate(e, b); v != nil {
 		return book.Bib{}, v

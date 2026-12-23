@@ -1100,3 +1100,37 @@ func TestBooksHandedOutNeverChange(t *testing.T) {
 		t.Errorf("held book changed: %q %+v %v %+v", held.Title(), held.Authors(), held.Tags(), held.Series())
 	}
 }
+
+// ADR-0037. A title edit rewrites the file without touching its repeats, so
+// the record read back after it needs the rule as much as a parse does.
+func TestRepeatedValuesCountOnce(t *testing.T) {
+	l := open(t, t.TempDir())
+	ingested := mustIngest(t, l, epubtest.OPF("2.0", `<dc:title>T</dc:title>
+<dc:creator>B</dc:creator><dc:creator>A</dc:creator><dc:creator>B</dc:creator>
+<dc:subject>y</dc:subject><dc:subject>x</dc:subject><dc:subject>y</dc:subject>
+<dc:contributor opf:role="edt">C</dc:contributor><dc:contributor opf:role="ill">C</dc:contributor><dc:contributor opf:role="edt">C</dc:contributor>`))
+
+	edited, err := l.Edit(ingested.ID(), library.Edits{Title: new("New")})
+	epubtest.Must(t, err)
+
+	want := []any{
+		[]library.Author{{Name: "B"}, {Name: "A"}},
+		[]string{"y", "x"},
+		[]library.Contributor{{Name: "C", Role: "edt"}, {Name: "C", Role: "ill"}},
+	}
+	for stage, b := range map[string]*library.Book{"ingested": ingested, "edited": edited} {
+		if got := []any{b.Authors(), b.Subjects(), b.Contributors()}; !reflect.DeepEqual(got, want) {
+			t.Errorf("%s: %v, want %v", stage, got, want)
+		}
+	}
+}
+
+// The epub is replaced with junk, so an edit that opens it fails.
+func TestEditOfSidecarFieldsLeavesTheFileClosed(t *testing.T) {
+	dir := t.TempDir()
+	l := open(t, dir)
+	b := mustIngest(t, l, epubtest.Simple("T", "A"))
+	epubtest.Write(t, filepath.Join(config(dir).Root, b.Path()), []byte("junk"))
+
+	epubtest.Must(t, errOf(l.Edit(b.ID(), library.Edits{Tags: &[]string{"x"}})))
+}

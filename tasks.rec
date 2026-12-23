@@ -335,6 +335,7 @@ Parent: vwk9
 Description: Each format declares which fields outside the core it writes, its own included, and checks the values of an edit (ADR-0040). Both checks run before the file is opened and fail as field errors. Epub writes every field but the publication date, identifiers and the cover's location. Each format sets its own rule for a valid series position. An edit can name a format's own field, such as a comic's volume. A hook that amends a record before commit is told which fields the format writes, which breaks the public hook interface, and its error stops naming epub.
 Label: library
 BlockedBy: szsx
+Note: 2026-12-23 21:04 The epub adapter's own validation is the only check on what a pre-commit hook amends. Moving the edit checks ahead of opening the file has to cover the hook path too, or a new format lets a hook write an empty title.
 
 Created: Sun, 20 Dec 2026 13:59:02 +1100
 Id: nfh3
@@ -371,9 +372,11 @@ BlockedBy: svbu
 Created: Wed, 23 Dec 2026 20:48:36 +1100
 Id: szsx
 Title: Move the rules every format shares out of the epub adapter
-Status: ToDo
+Status: Done
 Type: Subtask
 Priority: P1
 Parent: vwk9
 Description: Two rules in the epub adapter apply to every format: a repeated author, subject or contributor counts once, and an edit that changes nothing in the file does not open it. Move them into the library, so the PDF and CBZ adapters only translate. The rule for a series position stays with each format. No behaviour change for epub.
 Label: library
+Note: 2026-12-23 21:04 The format registry wraps every format with both rules, so an adapter gets them by being registered.
+Closed: Wed, 23 Dec 2026 21:04:40 +1100

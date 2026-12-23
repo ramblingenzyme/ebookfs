@@ -9,6 +9,7 @@ import (
 	"io"
 	"io/fs"
 
+	"github.com/ramblingenzyme/ebookfs/internal/sliceutil"
 	"github.com/ramblingenzyme/ebookfs/pkg/library/internal/book"
 )
 
@@ -43,7 +44,9 @@ func IsIO(err error) bool {
 	return errors.As(err, &pe)
 }
 
-// Format encapsulates the operations that differ per book-file format.
+// Format encapsulates the operations that differ per book-file format. A
+// Registry adds the rules every format shares, so an implementation only
+// translates.
 type Format interface {
 	// Format returns the enum value that identifies this format.
 	Format() book.Format
@@ -57,10 +60,15 @@ type Format interface {
 	// registry does not open the file repeatedly. Parse must match.
 	Detect(path string) (bool, error)
 
-	// Parse reads the bibliographic metadata from the file at path.
+	// Parse reads the bibliographic metadata from the file at path. An
+	// implementation may leave repeated list values in, for the Registry to
+	// drop.
 	Parse(path string) (*book.Bib, error)
 
-	// Rewrite applies edits to the file at path and returns the updated Bib.
+	// Rewrite applies edits to the file at path and returns the updated Bib,
+	// which may hold repeats as Parse's may. The Registry calls an
+	// implementation only when e sets a field the file carries.
+	//
 	// Returns ErrUnsupported if the format does not support in-place edits.
 	Rewrite(path string, current *book.Book, e book.Edits) (*book.Bib, error)
 
@@ -74,6 +82,48 @@ type Format interface {
 	TempPattern() string
 }
 
+// adapter renames Format for embedding, since a field named Format would hide
+// the Format method.
+type adapter = Format
+
+// shared applies the rules common to every format around an adapter.
+type shared struct{ adapter }
+
+func (s shared) Parse(path string) (*book.Bib, error) {
+	bib, err := s.adapter.Parse(path)
+	if err != nil {
+		return nil, err
+	}
+
+	dropRepeats(bib)
+
+	return bib, nil
+}
+
+// Rewrite returns current's Bib without opening the file when e sets no field
+// the file carries. A signed file would refuse even an edit of its tags otherwise.
+func (s shared) Rewrite(path string, current *book.Book, e book.Edits) (*book.Bib, error) {
+	if !e.HasCoverEdit() && !e.HasBibEdits() {
+		return &current.Bib, nil
+	}
+
+	bib, err := s.adapter.Rewrite(path, current, e)
+	if err != nil {
+		return nil, err
+	}
+
+	dropRepeats(bib)
+
+	return bib, nil
+}
+
+// dropRepeats keeps the first of each repeated list value (ADR-0037).
+func dropRepeats(b *book.Bib) {
+	b.Authors = sliceutil.FirstOf(b.Authors, func(a book.Author) string { return a.Name })
+	b.Subjects = sliceutil.FirstOf(b.Subjects, func(s string) string { return s })
+	b.Contributors = sliceutil.FirstOf(b.Contributors, func(c book.Contributor) book.Contributor { return c })
+}
+
 // Registry holds the ordered set of Format implementations.
 type Registry struct {
 	formats []Format
@@ -82,7 +132,12 @@ type Registry struct {
 // NewRegistry creates a Registry with the given formats in priority order
 // (stricter Detect checks first).
 func NewRegistry(fs ...Format) *Registry {
-	return &Registry{formats: fs}
+	r := &Registry{}
+	for _, f := range fs {
+		r.formats = append(r.formats, shared{f})
+	}
+
+	return r
 }
 
 // ByFormat returns the Format implementation for the given enum value, or an

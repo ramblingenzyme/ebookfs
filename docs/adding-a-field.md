@@ -58,9 +58,9 @@ the row is missing.
    Keep frontend rules out of it: a value a view cannot list is the view's to
    skip, not the library's to refuse.
 8. **The translation layer** (`pkg/library/internal/epub`): read it in `bib`
-   (`parse.go`), and apply it in `apply` (`write.go`). A multi-valued field is
-   passed through `book.FirstOf` on read, so a file that repeats a value cannot
-   break the index.
+   (`parse.go`), and apply it in `apply` (`write.go`). Add a multi-valued
+   field to `dropRepeats` (`pkg/library/internal/formats/formats.go`), so a
+   file that repeats a value cannot break the index.
 9. **`ImmutableBook`** (`immutable.go`): add a getter, cloning a slice.
 
 ### The index: `pkg/library/internal/index`
