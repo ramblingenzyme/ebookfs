@@ -1,5 +1,5 @@
 ---
-status: accepted
+status: amended by [ADR-0041](0041-each-format-chooses-the-directory-its-books-are-grouped-under-comics-group-by-series.md)
 date: 2026-07-15
 ---
 

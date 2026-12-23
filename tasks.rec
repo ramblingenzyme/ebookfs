@@ -202,12 +202,12 @@ Label: library
 
 Created: Tue, 08 Dec 2026 00:34:56 +1100
 Id: uuvc
-Title: PDF metadata and cover editing
+Title: PDF metadata editing
 Status: ToDo
 Type: Task
 Priority: P1
 Parent: 6q3b
-Description: A pkg/pdf package that reads and edits a PDF's metadata and its cover. Edits are saved as an incremental update, so the original bytes survive. Page count, reading position, page content and generating PDFs from scratch are out of scope.
+Description: A pkg/pdf package that reads and edits a PDF's metadata. Edits are saved as an incremental update, so the original bytes survive. Covers, page count, reading position, page content and generating PDFs from scratch are out of scope.
 Label: library
 BlockedBy: vwk9
 
@@ -218,9 +218,12 @@ Status: ToDo
 Type: Task
 Priority: P1
 Parent: 6q3b
-Description: A pkg/cbz package: enumerate pages from the zip archive, extract metadata from ComicInfo.xml when present, expose the cover as the first image. Read-only parsing, no generation. Implements the format interface the library expects after the multi-format refactor.
+Description: A pkg/cbz package: list the pages in the zip archive, read and write ComicInfo.xml, and expose the first image as the cover. It writes every core field in ADR-0040. Saving leaves the pages unchanged. The library refuses a CBZ with no ComicInfo.xml, so creating one is out of scope, as are editing pages and building archives. Implements the library's format interface.
 Label: library
 BlockedBy: vwk9
+Note: 2026-12-23 20:42 pkg/cbz reports a blank title or writer as blank, and the library's CBZ adapter fills in. No title: read as "Saga #12" from the series and number, and saved only when an edit sets a different title. No writer: no authors, filed under Unknown. No title and no series and number: refused as an invalid book.
+Note: 2026-12-23 20:44 Write the publication date (Year, Month, Day) from the start, ready for ytrh.
+Note: 2026-12-23 20:48 Keep issue numbers as written. Reading 1A or -1 as 1 would make it a duplicate of issue 1. Volume is editable.
 
 Created: Tue, 08 Dec 2026 00:34:56 +1100
 Id: svbu
@@ -233,6 +236,9 @@ Description: Wire PDF and CBZ parsers into the library ingestion path, register 
 Label: library
 BlockedBy: uuvc
 BlockedBy: kd2s
+Note: 2026-12-23 20:38 PDF author sort is one string for all the authors (ADR-0030). The library's PDF adapter splits and rebuilds it. Read: one author takes the whole string, so "Simon & Schuster" stays whole. For several, split on " & " and pair the parts in order if the counts match, else leave every sort name empty. A part equal to the author's name is no sort name. The order is trusted, since calibre writes author order. Write: join with " & " in author order, using the display name for an author without a sort name, so the counts match on the next read. Clear the property if no author has one. If the edit does not change the authors, keep the string, or saving an unchanged authors file would wipe one that did not split. Refuse a sort name containing " & " when there are several authors. Move these rules to the adapter's package doc once it exists.
+Note: 2026-12-23 20:45 A PDF with no author is allowed and filed under Unknown. One with no title is refused as an invalid book.
+Note: 2026-12-23 20:48 The frontends need a way to show and edit a comic's volume, such as a 9P field file.
 
 Created: Sun, 13 Dec 2026 13:22:34 +1100
 Id: r7fm
@@ -318,3 +324,56 @@ BlockedBy: mqp8
 Note: 2026-12-17 19:57 Done in the working tree: pdf survivors split into pdf_test.go (35), malformed_test.go (10) and internal/cos/cos_test.go (9, the ones calling only cos); epub's 40 went to epub_test.go, which already holds that package's malformed-input tests. Test name lists match before and after (pdf 142, epub 102). Not closed until the user commits.
 Note: 2026-12-17 20:16 Survivor files split by concern in the suite commit: pdf into pdf_test.go, malformed_test.go and internal/cos; epub into epub_test.go and a new malformed_test.go. Every test file now follows the naming rules, with white-box tests of foo.go in foo_internal_test.go (added to AGENTS.md).
 Closed: Thu, 17 Dec 2026 20:16:30 +1100
+
+Created: Sun, 20 Dec 2026 13:58:08 +1100
+Id: dx4f
+Title: Formats declare the book fields they write
+Status: ToDo
+Type: Subtask
+Priority: P1
+Parent: vwk9
+Description: Each format declares which fields outside the core it writes, its own included, and checks the values of an edit (ADR-0040). Both checks run before the file is opened and fail as field errors. Epub writes every field but the publication date, identifiers and the cover's location. Each format sets its own rule for a valid series position. An edit can name a format's own field, such as a comic's volume. A hook that amends a record before commit is told which fields the format writes, which breaks the public hook interface, and its error stops naming epub.
+Label: library
+BlockedBy: szsx
+
+Created: Sun, 20 Dec 2026 13:59:02 +1100
+Id: nfh3
+Title: Formats choose the directory their books are grouped under
+Status: ToDo
+Type: Subtask
+Priority: P1
+Parent: vwk9
+Description: Each format chooses the directory its books are grouped under and what makes two of them duplicates, by the rules in ADR-0041. An edit to a comic's series, volume or issue number moves its directory. The check for a book on disk but not indexed looks only within one format today, and has to cover them all.
+Label: library
+
+Created: Wed, 23 Dec 2026 20:44:28 +1100
+Id: ytrh
+Title: Editable publication date as a core field
+Status: ToDo
+Type: Task
+Priority: P3
+Parent: 6q3b
+Description: Make the publication date editable in every format and move it into the core, amending ADR-0040. pkg/epub and pkg/pdf only read it today. An edit takes a year, a year and month, or a full date, and keeps that precision. A time is refused, since ComicInfo.xml cannot hold one. A date already in a file stays as written until edited. The 9P pubdate file becomes writable.
+Label: library
+BlockedBy: svbu
+
+Created: Wed, 23 Dec 2026 20:46:40 +1100
+Id: mt9m
+Title: PDF covers
+Status: ToDo
+Type: Task
+Priority: P3
+Parent: 6q3b
+Description: Give PDF books a cover. Until then a PDF reports none and refuses a cover edit. First decide what the cover is, since PDF has no cover entry: the first page rendered, which probably needs a new dependency, or an image already in the file. Then decide whether it is editable.
+Label: library
+BlockedBy: svbu
+
+Created: Wed, 23 Dec 2026 20:48:36 +1100
+Id: szsx
+Title: Move the rules every format shares out of the epub adapter
+Status: ToDo
+Type: Subtask
+Priority: P1
+Parent: vwk9
+Description: Two rules in the epub adapter apply to every format: a repeated author, subject or contributor counts once, and an edit that changes nothing in the file does not open it. Move them into the library, so the PDF and CBZ adapters only translate. The rule for a series position stays with each format. No behaviour change for epub.
+Label: library
