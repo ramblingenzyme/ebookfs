@@ -106,7 +106,7 @@ func (l *Library) ingestPath(srcPath string) (*Book, error) {
 		return nil, fmt.Errorf("pre-commit hook: %w", err)
 	}
 
-	if err := l.rejectDuplicate(bib, f.Format()); err != nil {
+	if err := l.rejectDuplicate(bib, f); err != nil {
 		return nil, err
 	}
 
@@ -121,7 +121,7 @@ func (l *Library) ingestPath(srcPath string) (*Book, error) {
 		DateAdded:    now,
 		DateModified: now,
 	}
-	loc := l.store.Layout(bib.Authors, bib.Title, id, f.Format())
+	loc := l.store.Layout(f.Filing(bib), id, f.Format())
 
 	b, err := l.place(processedPath, bib, loc, meta)
 	if err != nil {
@@ -176,7 +176,7 @@ func (l *Library) parse(path string) (formats.Format, *book.Bib, error) {
 	return f, bib, err
 }
 
-func (l *Library) rejectDuplicate(bib *book.Bib, format book.Format) error {
+func (l *Library) rejectDuplicate(bib *book.Bib, f formats.Format) error {
 	dupe, err := l.index.Exists(bib.Title, authorNames(bib.Authors))
 	if err != nil {
 		return err
@@ -186,7 +186,7 @@ func (l *Library) rejectDuplicate(bib *book.Bib, format book.Format) error {
 		return fmt.Errorf("%q: %w", bib.Title, ErrDuplicate)
 	}
 	// The index cannot see a book it skipped.
-	if l.store.PathTaken(bib.Authors, bib.Title, format) {
+	if l.store.PathTaken(f.Filing(bib)) {
 		return fmt.Errorf("%q: %w", bib.Title, ErrDuplicateOnDisk)
 	}
 

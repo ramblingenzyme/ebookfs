@@ -35,6 +35,10 @@ func (epubFormat) Check(e book.Edits) []book.FieldError {
 	return nil
 }
 
+func (epubFormat) Filing(b *book.Bib) formats.Filing {
+	return formats.Filing{Group: book.JoinAuthors(b.Authors, book.AuthorSep), Name: b.Title}
+}
+
 func (epubFormat) Detect(path string) (bool, error) {
 	f, err := epubfile.OpenFile(path)
 	switch {

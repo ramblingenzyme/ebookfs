@@ -16,6 +16,7 @@ import (
 
 	"github.com/ramblingenzyme/ebookfs/internal/atomicfs"
 	"github.com/ramblingenzyme/ebookfs/pkg/library/internal/book"
+	"github.com/ramblingenzyme/ebookfs/pkg/library/internal/formats"
 )
 
 type Store struct {
@@ -32,35 +33,27 @@ func (s *Store) AbsPath(relPath string) string {
 
 func (s *Store) Root() string { return s.root }
 
-// PathTaken reports whether the library already holds a file for these
-// authors and this title with the given format.
-// Mirrored by Index.Exists, but this covers when book wasn't indexed
-// and is still on disk.
+// PathTaken reports whether a file of any format is filed as f. It covers a
+// book on disk that Index.Exists cannot see, since the index skipped it.
 //
-// Being path-derived it can miss, since author order and FAT
-// sanitization both change the path.
+// It can miss one, since author order and FAT sanitization both change the
+// path.
 //
-// Each book lives in a subdirectory named "Title (id)" under the author
-// directory, so those are walked rather than globbed; titles may contain
-// [], ? and *.
-func (s *Store) PathTaken(authors []book.Author, title string, format book.Format) bool {
-	authorDir := filepath.Join(s.root, authorDirName(authors))
+// The book directories are walked, since a name may hold a glob's [], ? or *.
+func (s *Store) PathTaken(f formats.Filing) bool {
+	group := filepath.Join(s.root, groupDir(f))
 
-	entries, err := os.ReadDir(authorDir)
+	entries, err := os.ReadDir(group)
 	if err != nil {
 		return false
 	}
 
-	target := bookFilename(authors, title, format)
-
 	for _, entry := range entries {
-		if !entry.IsDir() {
-			continue
-		}
-
-		path := filepath.Join(authorDir, entry.Name(), target)
-		if _, err := os.Stat(path); err == nil {
-			return true
+		for _, format := range book.Formats {
+			path := filepath.Join(group, entry.Name(), bookFilename(f, format))
+			if _, err := os.Stat(path); err == nil {
+				return true
+			}
 		}
 	}
 
@@ -90,7 +83,7 @@ func (s *Store) Stat(loc book.File) (book.PathInfo, error) {
 }
 
 // Move renames the book directory, then the file inside it, rolling the
-// directory back if the file rename fails. It then removes the old author
+// directory back if the file rename fails. It then removes the old group
 // directory if that left it empty.
 func (s *Store) Move(from, to book.File) error {
 	if from.Path == to.Path {
@@ -133,7 +126,7 @@ func (s *Store) renameDir(fromDir, toDir string) (func(error), error) {
 		return nil, err
 	}
 
-	// MkdirAll may have created the author directory for this book alone.
+	// MkdirAll may have created the group directory for this book alone.
 	if err := atomicfs.Rename(fromDir, toDir); err != nil {
 		_ = removeIfEmpty(filepath.Dir(toDir))
 		return nil, err
@@ -150,7 +143,7 @@ func (s *Store) renameDir(fromDir, toDir string) (func(error), error) {
 	}, nil
 }
 
-// removeIfEmpty is called on an author directory that may have just lost its
+// removeIfEmpty is called on a group directory that may have just lost its
 // last book. ENOTEMPTY means other books remain and ENOENT means it is already
 // gone, so neither is an error here.
 func removeIfEmpty(dir string) error {
@@ -161,7 +154,7 @@ func removeIfEmpty(dir string) error {
 	return nil
 }
 
-// trashDirName cannot collide with an author directory, since naming.ForFAT
+// trashDirName cannot collide with a group directory, since naming.ForFAT
 // trims leading dots.
 const trashDirName = ".trash"
 

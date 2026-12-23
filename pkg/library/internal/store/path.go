@@ -9,40 +9,29 @@ import (
 
 	"github.com/ramblingenzyme/ebookfs/internal/naming"
 	"github.com/ramblingenzyme/ebookfs/pkg/library/internal/book"
+	"github.com/ramblingenzyme/ebookfs/pkg/library/internal/formats"
 )
 
 // Layout is the single source of the naming convention, and ingest and move
 // both lay books down through it. Only File.Path is set, relative to the
 // library root; the Store resolves it when it touches the filesystem.
-func (s *Store) Layout(authors []book.Author, title string, id int64, format book.Format) book.File {
-	libPath := canonicalDir(authors, title, id)
-	filename := bookFilename(authors, title, format)
-
+func (s *Store) Layout(f formats.Filing, id int64, format book.Format) book.File {
 	return book.File{
-		Path:   filepath.Join(libPath, filename),
+		Path:   filepath.Join(groupDir(f), bookDir(f, id), bookFilename(f, format)),
 		Format: format,
 	}
 }
 
-func bookFilename(authors []book.Author, title string, format book.Format) string {
-	fatTitle := naming.ForFAT(title)
-	ext := format.Extension()
-
-	if len(authors) == 0 {
-		return fitName(fatTitle, ext)
-	}
-
-	return fitName(fatTitle+" - "+naming.ForFAT(book.JoinAuthors(authors, book.AuthorSep)), ext)
-}
-
-func authorDirName(authors []book.Author) string {
-	return fitName(naming.ForFAT(book.JoinAuthors(authors, book.AuthorSep)), "")
-}
-
-// Both components follow FAT's rules, so the library copies whole onto the
+// Every component follows FAT's rules, so the library copies whole onto the
 // FAT media most USB sticks and SD cards carry.
-func canonicalDir(authors []book.Author, title string, id int64) string {
-	return filepath.Join(authorDirName(authors), fitName(naming.ForFAT(title), fmt.Sprintf(" (%d)", id)))
+func groupDir(f formats.Filing) string { return fitName(naming.ForFAT(f.Group), "") }
+
+func bookDir(f formats.Filing, id int64) string {
+	return fitName(naming.ForFAT(f.Name), fmt.Sprintf(" (%d)", id))
+}
+
+func bookFilename(f formats.Filing, format book.Format) string {
+	return fitName(naming.ForFAT(f.Name)+" - "+naming.ForFAT(f.Group), format.Extension())
 }
 
 // nameMax is Linux's NAME_MAX. A byte cap also satisfies FAT's 255 UTF-16
@@ -66,7 +55,7 @@ func fitName(stem, suffix string) string {
 	return strings.TrimRight(stem[:room], " .") + suffix
 }
 
-// IDFromPath reads the " (id)" suffix canonicalDir writes. Every layout this
+// IDFromPath reads the " (id)" suffix bookDir writes. Every layout this
 // project has used shares that suffix, so an id is recoverable even from a book
 // whose meta.toml will not parse.
 //

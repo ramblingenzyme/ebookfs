@@ -224,6 +224,9 @@ BlockedBy: vwk9
 Note: 2026-12-23 20:42 pkg/cbz reports a blank title or writer as blank, and the library's CBZ adapter fills in. No title: read as "Saga #12" from the series and number, and saved only when an edit sets a different title. No writer: no authors, filed under Unknown. No title and no series and number: refused as an invalid book.
 Note: 2026-12-23 20:44 Write the publication date (Year, Month, Day) from the start, ready for ytrh.
 Note: 2026-12-23 20:48 Keep issue numbers as written. Reading 1A or -1 as 1 would make it a duplicate of issue 1. Volume is editable.
+Note: 2026-12-23 22:02 The duplicate rule for comics moves here from nfh3. Each format returns an identity for a book, the index stores it in one column, and ingest compares identities in place of today's title and authors query. That query misses a second scan of an issue with a different title or credits, and refuses two issues that share both. A comic missing its series or issue number gets the same identity as an epub or PDF of that title and authors.
+Note: 2026-12-23 22:02 The comic adapter chooses its filing by series, volume and number (ADR-0041). A filing has no part that survives the cut of a long name yet, and the volume and number need one.
+Note: 2026-12-23 22:04 Every filing puts its group in the file name today, as the authors. A comic's file name leaves it out, since its name already holds the series.
 
 Created: Tue, 08 Dec 2026 00:34:56 +1100
 Id: svbu
@@ -343,13 +346,15 @@ Closed: Wed, 23 Dec 2026 21:41:00 +1100
 Created: Sun, 20 Dec 2026 13:59:02 +1100
 Id: nfh3
 Title: Formats choose the directory their books are grouped under
-Status: ToDo
+Status: Done
 Type: Subtask
 Priority: P1
 Parent: vwk9
 Description: Each format chooses the directory its books are grouped under and what makes two of them duplicates, by the rules in ADR-0041. An edit to a comic's series, volume or issue number moves its directory. The check for a book on disk but not indexed looks only within one format today, and has to cover them all.
 Label: library
 BlockedBy: dx4f
+Note: 2026-12-23 22:02 Each format chooses its filing, and the check for an unindexed book covers every format. The comic filing and the comic duplicate rule are left to kd2s, where there are real files to test on.
+Closed: Wed, 23 Dec 2026 22:07:54 +1100
 
 Created: Wed, 23 Dec 2026 20:44:28 +1100
 Id: ytrh

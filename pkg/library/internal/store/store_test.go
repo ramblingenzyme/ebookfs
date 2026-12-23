@@ -3,10 +3,13 @@ package store_test
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/ramblingenzyme/ebookfs/internal/atomicfs"
+	"github.com/ramblingenzyme/ebookfs/internal/testing/epubtest"
 	"github.com/ramblingenzyme/ebookfs/pkg/library/internal/book"
+	"github.com/ramblingenzyme/ebookfs/pkg/library/internal/formats"
 	"github.com/ramblingenzyme/ebookfs/pkg/library/internal/store"
 )
 
@@ -107,5 +110,28 @@ func TestWalkNonEpubFile(t *testing.T) {
 
 	if len(files) != 0 {
 		t.Errorf("non-epub should not be found: %v", files)
+	}
+}
+
+// A cut name keeps one more byte before ".pdf" than before ".epub", so each
+// format has its own.
+func TestPathTakenByAnyFormat(t *testing.T) {
+	defer func(old []book.Format) { book.Formats = old }(book.Formats)
+
+	book.Formats = []book.Format{book.FormatEPUB, "pdf"}
+
+	for _, onDisk := range book.Formats {
+		for _, name := range []string{"T", strings.Repeat("t", 300)} {
+			s := store.New(t.TempDir())
+			f := formats.Filing{Group: "A", Name: name}
+			loc := s.Layout(f, 1, onDisk)
+
+			epubtest.Must(t, os.MkdirAll(s.AbsPath(loc.Dir()), 0o755))
+			epubtest.Write(t, s.AbsPath(loc.Path), nil)
+
+			if !s.PathTaken(f) {
+				t.Errorf("%d-byte name held as %s not found", len(name), onDisk)
+			}
+		}
 	}
 }

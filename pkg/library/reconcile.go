@@ -64,7 +64,7 @@ func reindex(files *store.Store, idx *index.Index, reg *formats.Registry, scan *
 
 	moveStart := time.Now()
 
-	moveToCanonical(files, s.indexed)
+	moveToCanonical(files, reg, s.indexed)
 
 	moveDur := time.Since(moveStart)
 
@@ -237,10 +237,17 @@ func scanEntry(files *store.Store, s *scanState, known map[string]book.PathInfo,
 	s.add(index.BookPath{Book: b, Info: pi})
 }
 
-func moveToCanonical(files *store.Store, indexed []index.BookPath) {
+func moveToCanonical(files *store.Store, reg *formats.Registry, indexed []index.BookPath) {
 	for _, bp := range indexed {
 		b := bp.Book
-		canonical := files.Layout(b.Authors, b.Title, b.Meta.ID, b.Format)
+
+		f, err := reg.ByFormat(b.Format)
+		if err != nil {
+			slog.Warn("reindex: move to canonical location failed", "from", b.Dir(), "error", err)
+			continue
+		}
+
+		canonical := files.Layout(f.Filing(&b.Bib), b.Meta.ID, b.Format)
 
 		if canonical.Dir() != b.Dir() || canonical.Filename() != b.Filename() {
 			if err := files.Move(b.File, canonical); err != nil {

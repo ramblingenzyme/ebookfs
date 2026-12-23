@@ -34,7 +34,7 @@ func newBookListDir(stat *proto.Stat) *bookListDir {
 }
 
 // disambiguatedName is the entry name for a book whose plain title collides with
-// another book's. It takes the " (id)" suffix from the store's canonicalDir but
+// another book's. It takes the " (id)" suffix from the store's bookDir but
 // not its FAT rules, since a 9P name keeps every character 9P allows.
 //
 // ponytail: Add checks the plain title for a collision but not the name it

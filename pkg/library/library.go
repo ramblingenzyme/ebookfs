@@ -200,7 +200,7 @@ func (l *Library) Update(id int64, fn func(*Book) *Edits) (b *Book, changed bool
 		return nil, false, err
 	}
 
-	location := l.store.Layout(bib.Authors, bib.Title, meta.ID, current.Format)
+	location := l.store.Layout(impl.Filing(bib), meta.ID, current.Format)
 
 	meta, mt, err := l.store.Update(current.File, location, meta)
 	if err != nil {

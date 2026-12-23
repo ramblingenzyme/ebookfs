@@ -45,6 +45,10 @@ func IsIO(err error) bool {
 	return errors.As(err, &pe)
 }
 
+// Filing is where a book goes on disk, as Group/Name (id)/Name - Group.ext. The
+// store makes each part a safe file name and cuts a long one.
+type Filing struct{ Group, Name string }
+
 // Format encapsulates the operations that differ per book-file format. The
 // library calls Parse and Rewrite through this package's functions of those
 // names, which add the rules every format shares.
@@ -59,6 +63,9 @@ type Format interface {
 	// Check returns a fault for each value the format cannot hold in a field it
 	// writes.
 	Check(e book.Edits) []book.FieldError
+
+	// Filing returns where a book of this format goes on disk.
+	Filing(b *book.Bib) Filing
 
 	// Detect reports whether path is a file of this format. Implementations
 	// read only enough of the file to distinguish it from other formats. A
