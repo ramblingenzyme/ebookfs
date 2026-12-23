@@ -200,8 +200,8 @@ func (r *docRegistry) Forget(bookID int64) {
 }
 
 // ReadProgress returns the stored progress for a document ID. found is false
-// for an unknown document ID, a book with no sidecar yet, or a book deleted
-// since the lookup.
+// for an unknown document ID, a book no device has synced yet, or a book
+// deleted since the lookup.
 func (r *docRegistry) ReadProgress(lib Library, docID string) (bookID int64, progress Progress, found bool, err error) {
 	bookID, ok := r.Lookup(docID)
 	if !ok {
@@ -222,7 +222,7 @@ func (r *docRegistry) ReadProgress(lib Library, docID string) (bookID int64, pro
 		return bookID, Progress{}, false, err
 	}
 
-	return bookID, sidecar.Progress, true, nil
+	return bookID, sidecar.Progress, sidecar.Progress.Timestamp != 0, nil
 }
 
 // StoreProgress writes progress into the book's sidecar under the per-book

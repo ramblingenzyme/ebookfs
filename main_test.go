@@ -642,6 +642,10 @@ func testKOSync(t *testing.T, base, root string, p9 ninePClient) {
 		return kosyncDo(t, base, method, path, user, body)
 	}
 
+	if code, body := do("GET", "/syncs/progress/"+doc, "u", ""); code != 200 || strings.TrimSpace(body) != "{}" {
+		t.Errorf("progress before the first sync: %d %q", code, body)
+	}
+
 	for _, c := range []struct {
 		method, path, user, body string
 		want                     int
