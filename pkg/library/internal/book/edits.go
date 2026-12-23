@@ -24,7 +24,7 @@ import (
 // SortTitle follows the same nil/empty rules. Changing Title without a SortTitle
 // clears the sort title; package library/internal/epub applies that rule.
 type Edits struct {
-	// Bib fields (written to the epub OPF).
+	// Bib fields (written to the book's file).
 	Title        *string
 	SortTitle    *string
 	Description  *string
@@ -51,8 +51,8 @@ type Edits struct {
 // library enforces on every edit, not a parsing concern re-implemented by each
 // frontend. NaN/Inf survive rounding and are rejected by Validate.
 //
-// The series index is not rounded: it is the string the epub carries, and
-// D.3.7's multi-level positions have no precision to round to.
+// The series index is not rounded: it is the string the file carries, and a
+// multi-level position such as 2.2.1 has no precision to round to.
 func (e Edits) Normalized() Edits {
 	if e.Rating != nil {
 		r := math.Round(*e.Rating*100) / 100
@@ -62,10 +62,11 @@ func (e Edits) Normalized() Edits {
 	return e
 }
 
-// HasBibEdits reports whether e sets a field the OPF carries. It clears the
-// fields that live elsewhere, so a new bib field counts with no change here,
-// but a new meta.toml field must be cleared too. Missed, it opens the epub for
-// an edit that changes nothing in it, and a signed epub refuses that edit.
+// HasBibEdits reports whether e sets a field the book's file carries, other
+// than the cover. It clears the fields that live elsewhere, so a new bib field
+// counts with no change here, but a new meta.toml field must be cleared too.
+// Missed, it opens the file for an edit that changes nothing in it, and a
+// signed file refuses that edit.
 func (e Edits) HasBibEdits() bool {
 	// This method has a value receiver, not a pointer receiver, so e is
 	// already a copy.
@@ -327,19 +328,14 @@ func firstRepeat[T any, K comparable](xs []T, key func(T) K) int {
 	return -1
 }
 
-// validateLanguage rejects an empty value. EPUB 3.3 §5.5.3.1 and
-// OPF 2.0 §2.2.12 both require a dc:language, so empty cannot mean unset.
+// validateLanguage allows "", which clears the language in a format that can go
+// without one.
 func (e Edits) validateLanguage() string {
-	if e.Language == nil {
+	if deref(e.Language) == "" {
 		return ""
 	}
 
-	v := strings.TrimSpace(*e.Language)
-	if v == "" {
-		return "language must not be empty"
-	}
-
-	if _, err := language.Parse(v); err != nil {
+	if _, err := language.Parse(strings.TrimSpace(*e.Language)); err != nil {
 		return fmt.Sprintf("language %q is not a recognised BCP 47 / ISO 639 code", *e.Language)
 	}
 

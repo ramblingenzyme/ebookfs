@@ -143,7 +143,7 @@ Closed: Tue, 08 Dec 2026 00:09:20 +1100
 Created: Tue, 08 Dec 2026 00:22:26 +1100
 Id: vwk9
 Title: Library multi-format support
-Status: ToDo
+Status: Done
 Description: The library model is epub-shaped throughout: the Book type, the ingestion path, and the metadata sidecar all assume an epub package document underneath. Refactor to a format-neutral interface so PDF and CBZ books can be ingested, stored, edited and served alongside epub. The format-specific parsing stays in its own package; the library calls it through an interface.
 Label: library
 Priority: P1
@@ -151,6 +151,8 @@ BlockedBy: frsp
 BlockedBy: g748
 BlockedBy: h8kp
 Parent: 6q3b
+Note: 2026-12-23 22:12 The library reaches every format through its interface, and only epub's registration is left outside the adapter.
+Closed: Wed, 23 Dec 2026 22:12:20 +1100
 
 Created: Tue, 08 Dec 2026 00:22:26 +1100
 Id: h8kp

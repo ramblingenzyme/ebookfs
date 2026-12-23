@@ -25,14 +25,21 @@ func (epubFormat) OptionalFields() []book.Field {
 }
 
 func (epubFormat) Check(e book.Edits) []book.FieldError {
-	if e.SeriesIndex != nil && !seriesIndexPattern.MatchString(*e.SeriesIndex) {
-		return []book.FieldError{{
-			Field:   "series_index",
-			Message: fmt.Sprintf("invalid series index %q: must be a number, or decimal-separated numbers such as 2.2.1", *e.SeriesIndex),
-		}}
+	var faults []book.FieldError
+
+	// EPUB 3.3 §5.5.3.1 and OPF 2.0 §2.2.12 both require a dc:language.
+	if e.Language != nil && *e.Language == "" {
+		faults = append(faults, book.FieldError{Field: "language", Message: "language must not be empty"})
 	}
 
-	return nil
+	if e.SeriesIndex != nil && !seriesIndexPattern.MatchString(*e.SeriesIndex) {
+		faults = append(faults, book.FieldError{
+			Field:   "series_index",
+			Message: fmt.Sprintf("invalid series index %q: must be a number, or decimal-separated numbers such as 2.2.1", *e.SeriesIndex),
+		})
+	}
+
+	return faults
 }
 
 func (epubFormat) Filing(b *book.Bib) formats.Filing {

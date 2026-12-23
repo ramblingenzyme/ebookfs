@@ -57,9 +57,9 @@ the row is missing.
 
 5. **`book.Bib`** (`pkg/library/internal/book/book.go`) holds the parsed value.
 6. **`book.Edits`** (`pkg/library/internal/book/edits.go`): add the pointer field.
-   `HasBibEdits` counts a new field as an OPF edit by itself. A field stored in
-   `meta.toml` instead must be cleared there, or every edit of it opens the
-   epub, and a signed epub refuses it. A field some format cannot write gets a
+   `HasBibEdits` counts a new field as an edit of the file by itself. A field
+   stored in `meta.toml` instead must be cleared there, or every edit of it opens
+   the file, and a signed one refuses it. A field some format cannot write gets a
    `Field` constant and a row in `Edits.OptionalFields`, and each format that
    does write it lists it in its own `OptionalFields`. Without the row, a format
    that lacks the field accepts the edit and loses it.

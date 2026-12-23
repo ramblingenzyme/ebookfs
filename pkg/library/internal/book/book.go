@@ -63,7 +63,7 @@ type Author struct {
 type SeriesRef struct {
 	ID   int64
 	Name string
-	// Index is the book's position in the series, held as the string the epub
+	// Index is the book's position in the series, held as the string the file
 	// carries. EPUB 3.3 Appendix D.3.7 allows "a single xsd:unsignedInt or
 	// series of decimal-separated numbers (e.g., 1 or 2.2.1)", and Example 89
 	// notes that 98.4 means volume 98, issue 4, rather than the number 98.4.
@@ -142,8 +142,8 @@ type Bib struct {
 	Subjects     []string
 	Contributors []Contributor
 	Identifiers  map[string]string
-	CoverPath    string              // zip-relative path to cover image; empty if none
-	CoverSize    int64               // cover uncompressed size from zip central directory; 0 if unavailable
+	CoverPath    string              // path of the cover within the file; empty if none
+	CoverSize    int64               // uncompressed; 0 if unavailable
 	Fields       map[string][]string // the format's own, such as a comic's volume
 }
 

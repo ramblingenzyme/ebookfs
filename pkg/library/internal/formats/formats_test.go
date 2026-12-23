@@ -34,9 +34,14 @@ func TestValidate(t *testing.T) {
 		e    book.Edits
 		want string
 	}{
-		"core fields":                {book.Edits{Title: new("T"), Authors: &[]book.Author{{Name: "A"}}}, ""},
-		"declared fields":            {book.Edits{Cover: &[]byte{1}, Contributors: &[]book.Contributor{{Name: "C"}}}, ""},
-		"sidecar fields":             {book.Edits{Tags: &[]string{"x"}}, ""},
+		"core fields":           {book.Edits{Title: new("T"), Authors: &[]book.Author{{Name: "A"}}}, ""},
+		"declared fields":       {book.Edits{Cover: &[]byte{1}, Contributors: &[]book.Contributor{{Name: "C"}}}, ""},
+		"sidecar fields":        {book.Edits{Tags: &[]string{"x"}}, ""},
+		"clearing the language": {book.Edits{Language: new("")}, ""},
+		"blank language": {
+			book.Edits{Language: new(" ")},
+			`language: language " " is not a recognised BCP 47 / ISO 639 code`,
+		},
 		"clearing undeclared fields": {book.Edits{SortTitle: new(""), Rights: new("")}, ""},
 		"own field":                  {book.Edits{Fields: &map[string][]string{"volume": {"2"}}}, ""},
 		"clearing a misspelled own field": {
