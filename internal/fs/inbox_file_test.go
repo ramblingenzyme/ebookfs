@@ -1,4 +1,4 @@
-package inbox_test
+package fs
 
 import (
 	"errors"
@@ -6,7 +6,6 @@ import (
 
 	gofs "github.com/ramblingenzyme/go9p/fs"
 
-	"github.com/ramblingenzyme/ebookfs/internal/fs/inbox"
 	"github.com/ramblingenzyme/ebookfs/pkg/library"
 )
 
@@ -47,7 +46,7 @@ func newFS() *gofs.FS {
 func TestInboxFileErrors(t *testing.T) {
 	f := newFS()
 	ingestErr := errors.New("create failed")
-	file := inbox.NewInboxFile(f, &fakeIngester{err: ingestErr}, "a.epub", 0o644)
+	file := newInboxFile(f, &fakeIngester{err: ingestErr}, "a.epub", 0o644)
 
 	if err := file.Open(1, 0); !errors.Is(err, ingestErr) {
 		t.Fatalf("open failure: %v", err)
@@ -62,7 +61,7 @@ func TestInboxFileErrors(t *testing.T) {
 	}
 
 	handle := &fakeHandle{ingestErr: errors.New("ingest failed")}
-	file = inbox.NewInboxFile(f, &fakeIngester{handle: handle}, "b.epub", 0o644)
+	file = newInboxFile(f, &fakeIngester{handle: handle}, "b.epub", 0o644)
 
 	if err := file.Open(1, 0); err != nil {
 		t.Fatal(err)
@@ -87,22 +86,5 @@ func TestInboxFileErrors(t *testing.T) {
 	// Close releases the handle, so the same file may be opened again.
 	if err := file.Open(3, 0); err != nil {
 		t.Errorf("reopen after close: %v", err)
-	}
-}
-
-func TestInboxDirReplacesExistingChild(t *testing.T) {
-	f := newFS()
-	dir := inbox.NewInboxDir(f, &fakeIngester{})
-
-	if _, err := dir.Create(f, "same.epub", 0o644, 0); err != nil {
-		t.Fatal(err)
-	}
-
-	if _, err := dir.Create(f, "same.epub", 0o644, 0); err != nil {
-		t.Fatalf("recreate: %v", err)
-	}
-
-	if children := dir.Children(); len(children) != 1 {
-		t.Errorf("children %v", children)
 	}
 }

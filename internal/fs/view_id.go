@@ -1,4 +1,4 @@
-package views
+package fs
 
 import (
 	"fmt"
@@ -21,7 +21,7 @@ type byIDDir struct {
 	pad   padWidth
 }
 
-func NewByIDDir(reg *registry.BookRegistry) *byIDDir {
+func newByIDDir(reg *registry.BookRegistry) *byIDDir {
 	d := &byIDDir{
 		groupingDir: newGroupingDir(reg.FS(), "by-id"),
 	}

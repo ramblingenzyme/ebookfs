@@ -1,4 +1,4 @@
-package views
+package fs
 
 import (
 	"fmt"

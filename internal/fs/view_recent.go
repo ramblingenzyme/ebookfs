@@ -1,4 +1,4 @@
-package views
+package fs
 
 import (
 	"slices"
@@ -35,7 +35,7 @@ type recentDir struct {
 	visible map[int64]*book.BookDir // ids currently filed into bookListDir
 }
 
-func NewRecentDir(reg *registry.BookRegistry) *recentDir {
+func newRecentDir(reg *registry.BookRegistry) *recentDir {
 	d := &recentDir{
 		bookListDir: newBookListDir(newDirStat(reg.FS(), "recent")),
 		visible:     make(map[int64]*book.BookDir),

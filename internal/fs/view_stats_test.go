@@ -1,9 +1,12 @@
-package views
+package fs
 
 import (
+	"errors"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/ramblingenzyme/go9p/fs"
 
 	"github.com/ramblingenzyme/ebookfs/pkg/library"
 )
@@ -36,5 +39,19 @@ func TestFormatStats(t *testing.T) {
 		if !strings.Contains(zero, want) {
 			t.Errorf("formatStats() with zero times = %q, want it to contain %q", zero, want)
 		}
+	}
+}
+
+var errStats = errors.New("stats failed")
+
+type failingStats struct{}
+
+func (failingStats) Stats() (*library.Stats, error) { return nil, errStats }
+
+func TestStatsFileOpenFailsWithTheLibrary(t *testing.T) {
+	f, _ := fs.NewFS("glenda", "glenda", 0o555, fs.IgnorePermissions())
+
+	if err := newStatsFile(f, failingStats{}).Open(1, 0); !errors.Is(err, errStats) {
+		t.Errorf("Open err = %v, want the library's", err)
 	}
 }

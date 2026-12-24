@@ -1,4 +1,4 @@
-package inbox
+package fs
 
 import (
 	"errors"
@@ -7,24 +7,25 @@ import (
 	"github.com/ramblingenzyme/go9p/fs"
 	"github.com/ramblingenzyme/go9p/proto"
 
+	"github.com/ramblingenzyme/ebookfs/internal/fs/vfile"
 	"github.com/ramblingenzyme/ebookfs/pkg/library"
 )
 
-type InboxFile struct {
+type inboxFile struct {
 	fs.BaseFile
 	fid    uint64
 	handle library.IngestHandle
-	lib    Ingester
+	lib    ingester
 }
 
-func NewInboxFile(f *fs.FS, lib Ingester, name string, perm uint32) *InboxFile {
-	return &InboxFile{
-		BaseFile: *fs.NewBaseFile(newStat(f, name, perm)),
+func newInboxFile(f *fs.FS, lib ingester, name string, perm uint32) *inboxFile {
+	return &inboxFile{
+		BaseFile: *fs.NewBaseFile(vfile.NewStat(f, name, perm)),
 		lib:      lib,
 	}
 }
 
-func (i *InboxFile) Open(fid uint64, omode proto.Mode) error {
+func (i *inboxFile) Open(fid uint64, omode proto.Mode) error {
 	slog.Debug("inbox: open", "name", i.Stat().Name, "fid", fid, "omode", omode)
 	name := i.Stat().Name // Stat takes RLock, so read it before the write lock
 	i.Lock()
@@ -47,7 +48,7 @@ func (i *InboxFile) Open(fid uint64, omode proto.Mode) error {
 	return nil
 }
 
-func (i *InboxFile) Write(fid uint64, offset uint64, data []byte) (uint32, error) {
+func (i *inboxFile) Write(fid uint64, offset uint64, data []byte) (uint32, error) {
 	i.Lock()
 	defer i.Unlock()
 
@@ -63,7 +64,7 @@ func (i *InboxFile) Write(fid uint64, offset uint64, data []byte) (uint32, error
 
 // teardown releases the ingest handle. The caller must not hold the lock
 // through DeleteChild or Ingest, which re-enter the mutex via SetParent.
-func (i *InboxFile) teardown() library.IngestHandle {
+func (i *inboxFile) teardown() library.IngestHandle {
 	i.Lock()
 	defer i.Unlock()
 
@@ -74,7 +75,7 @@ func (i *InboxFile) teardown() library.IngestHandle {
 	return h
 }
 
-func (i *InboxFile) Close(fid uint64) error {
+func (i *inboxFile) Close(fid uint64) error {
 	slog.Debug("inbox: close", "name", i.Stat().Name, "fid", fid)
 
 	h := i.teardown()

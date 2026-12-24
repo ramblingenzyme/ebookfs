@@ -1,7 +1,4 @@
-// Package inbox implements the write-only inbox/ directory. A client creating
-// and writing a file there streams it through the library's ingest handle; the
-// library notifies registered hooks when ingestion commits.
-package inbox
+package fs
 
 import (
 	"log/slog"
@@ -12,32 +9,33 @@ import (
 	"github.com/ramblingenzyme/ebookfs/pkg/library"
 )
 
-type Ingester interface {
+type ingester interface {
 	CreateIngest(name string) (library.IngestHandle, error)
 }
-
-var newStat = vfile.NewStat
 
 // creatableDir is the mode inbox alone carries; vfile says why.
 const creatableDir = vfile.CreatableDirMode
 
-type InboxDir struct {
+// inboxDir is the write-only inbox/ directory. A client creating and writing a
+// file there streams it through the library's ingest handle; the library
+// notifies registered hooks when ingestion commits.
+type inboxDir struct {
 	fs.StaticDir
-	lib Ingester
+	lib ingester
 }
 
-func NewInboxDir(f *fs.FS, lib Ingester) *InboxDir {
-	return &InboxDir{
-		StaticDir: *fs.NewStaticDir(newStat(f, "inbox", creatableDir)),
+func newInboxDir(f *fs.FS, lib ingester) *inboxDir {
+	return &inboxDir{
+		StaticDir: *fs.NewStaticDir(vfile.NewStat(f, "inbox", creatableDir)),
 		lib:       lib,
 	}
 }
 
 // Create satisfies vfile.Creator. The FS-wide DispatchCreate hook routes
-// creation here, so this package owns its own policy and not the tree's.
-func (d *InboxDir) Create(f *fs.FS, name string, perm uint32, mode uint8) (fs.File, error) {
+// creation here, so inbox/ owns its own policy and not the tree's.
+func (d *inboxDir) Create(f *fs.FS, name string, perm uint32, mode uint8) (fs.File, error) {
 	slog.Debug("inbox: create", "name", name, "perm", perm, "mode", mode)
-	file := NewInboxFile(f, d.lib, name, perm)
+	file := newInboxFile(f, d.lib, name, perm)
 	d.DeleteChild(name)
 
 	if err := d.AddChild(file); err != nil {

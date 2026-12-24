@@ -1,4 +1,4 @@
-package views
+package fs
 
 import (
 	"fmt"
@@ -32,7 +32,7 @@ type searchDir struct {
 	closeOnce   sync.Once
 }
 
-func NewSearchDir(f *fs.FS, reg *registry.BookRegistry, ttl time.Duration, maxHandles int) *searchDir {
+func newSearchDir(f *fs.FS, reg *registry.BookRegistry, ttl time.Duration, maxHandles int) *searchDir {
 	d := &searchDir{
 		StaticDir:   fs.NewStaticDir(newDirStat(f, "search")),
 		f:           f,

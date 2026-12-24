@@ -1,4 +1,4 @@
-package views
+package fs
 
 import (
 	"maps"
@@ -96,7 +96,7 @@ func TestSearchHandleExpiry(t *testing.T) {
 
 func newSearch(t *testing.T, ttl time.Duration, maxHandles int) *searchDir {
 	f, _ := fs.NewFS("glenda", "glenda", 0o555, fs.IgnorePermissions())
-	d := NewSearchDir(f, registry.NewBookRegistry(f, noLibrary{}), ttl, maxHandles)
+	d := newSearchDir(f, registry.NewBookRegistry(f, noLibrary{}), ttl, maxHandles)
 	t.Cleanup(d.Close)
 
 	return d

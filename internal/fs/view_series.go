@@ -1,4 +1,4 @@
-package views
+package fs
 
 import (
 	"fmt"
@@ -115,7 +115,7 @@ func (s *seriesBookListDir) repad() {
 	s.pad.set(int64(maxIdx))
 }
 
-func NewBySeriesDir(reg *registry.BookRegistry) *keyedDir {
+func newBySeriesDir(reg *registry.BookRegistry) *keyedDir {
 	f := reg.FS()
 	// The child carries its own listing rather than the shared one, to zero-pad
 	// entries by series position.

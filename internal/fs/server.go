@@ -1,5 +1,5 @@
-// Package fs is the composition root of the 9P frontend. It assembles the
-// subpackages onto a go9p filesystem and serves it, and does nothing else.
+// Package fs is the 9P frontend. It holds the views and the inbox, and New
+// assembles them with the subpackages onto a go9p filesystem and serves it.
 package fs
 
 import (
@@ -14,10 +14,8 @@ import (
 	"github.com/ramblingenzyme/go9p/proto"
 
 	"github.com/ramblingenzyme/ebookfs/internal/fs/ctl"
-	"github.com/ramblingenzyme/ebookfs/internal/fs/inbox"
 	"github.com/ramblingenzyme/ebookfs/internal/fs/registry"
 	"github.com/ramblingenzyme/ebookfs/internal/fs/vfile"
-	"github.com/ramblingenzyme/ebookfs/internal/fs/views"
 	"github.com/ramblingenzyme/ebookfs/pkg/library"
 )
 
@@ -49,8 +47,8 @@ func (s *Server) Shutdown(ctx context.Context) error {
 type Library interface {
 	registry.Editor
 	ctl.Library
-	inbox.Ingester
-	views.StatsReader
+	ingester
+	statsReader
 	AddHook(library.Hook) error
 }
 
@@ -83,15 +81,15 @@ func New(lib Library, cfg Config) (*Server, error) {
 	ebookfs.CreateFile = vfile.DispatchCreate
 
 	// Each view self-registers with the registry on construction.
-	allBooks := views.NewAllBooksDir(reg)
-	byAuthor := views.NewByAuthorDir(reg)
-	byID := views.NewByIDDir(reg)
-	bySeries := views.NewBySeriesDir(reg)
-	bySubjects := views.NewBySubjectsDir(reg)
-	byTag := views.NewByTagDir(reg)
-	byStatus := views.NewByStatusDir(reg)
-	recent := views.NewRecentDir(reg)
-	stats := views.NewStatsFile(ebookfs, lib)
+	allBooks := newAllBooksDir(reg)
+	byAuthor := newByAuthorDir(reg)
+	byID := newByIDDir(reg)
+	bySeries := newBySeriesDir(reg)
+	bySubjects := newBySubjectsDir(reg)
+	byTag := newByTagDir(reg)
+	byStatus := newByStatusDir(reg)
+	recent := newRecentDir(reg)
+	stats := newStatsFile(ebookfs, lib)
 
 	books, err := lib.Search(library.Query{})
 	if err != nil {
@@ -101,10 +99,10 @@ func New(lib Library, cfg Config) (*Server, error) {
 	reg.Load(books...)
 
 	cmdLog := ctl.NewCommandLog(100)
-	search := views.NewSearchDir(ebookfs, reg, cfg.SearchTTL, cfg.SearchMaxHandles)
+	search := newSearchDir(ebookfs, reg, cfg.SearchTTL, cfg.SearchMaxHandles)
 
 	for _, n := range []fs.FSNode{
-		inbox.NewInboxDir(ebookfs, lib),
+		newInboxDir(ebookfs, lib),
 		allBooks, byAuthor, byID, bySeries, bySubjects, byTag, byStatus, recent, stats,
 		ctl.NewCtlFile(ebookfs, lib, cmdLog),
 		ctl.NewLogFile(ebookfs, cmdLog),

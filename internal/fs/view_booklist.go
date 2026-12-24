@@ -1,4 +1,4 @@
-package views
+package fs
 
 import (
 	"fmt"
@@ -96,7 +96,7 @@ func (d *bookListDir) clear() {
 	}
 }
 
-func NewAllBooksDir(reg *registry.BookRegistry) *bookListDir {
+func newAllBooksDir(reg *registry.BookRegistry) *bookListDir {
 	d := newBookListDir(newDirStat(reg.FS(), "books"))
 	reg.AddView(d)
 

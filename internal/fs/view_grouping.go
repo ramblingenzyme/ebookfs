@@ -1,4 +1,4 @@
-package views
+package fs
 
 import (
 	"slices"
@@ -176,7 +176,7 @@ func (d *keyedDir) Remove(dir *book.BookDir) {
 	}
 }
 
-func NewByAuthorDir(reg *registry.BookRegistry) *keyedDir {
+func newByAuthorDir(reg *registry.BookRegistry) *keyedDir {
 	return newKeyedDir(reg, "by-author", authorKeys, bookListFactory)
 }
 
@@ -191,19 +191,19 @@ func authorKeys(b *library.Book) []string {
 	return nameableKeys(names)
 }
 
-func NewByTagDir(reg *registry.BookRegistry) *keyedDir {
+func newByTagDir(reg *registry.BookRegistry) *keyedDir {
 	return newKeyedDir(reg, "by-tag", tagKeys, bookListFactory)
 }
 
 func tagKeys(b *library.Book) []string { return nameableKeys(b.Tags()) }
 
-func NewBySubjectsDir(reg *registry.BookRegistry) *keyedDir {
+func newBySubjectsDir(reg *registry.BookRegistry) *keyedDir {
 	return newKeyedDir(reg, "by-subjects", subjectKeys, bookListFactory)
 }
 
 func subjectKeys(b *library.Book) []string { return nameableKeys(b.Subjects()) }
 
-func NewByStatusDir(reg *registry.BookRegistry) *keyedDir {
+func newByStatusDir(reg *registry.BookRegistry) *keyedDir {
 	return newKeyedDir(reg, "by-status", statusKeys, bookListFactory)
 }
 

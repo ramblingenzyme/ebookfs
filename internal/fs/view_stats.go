@@ -1,4 +1,4 @@
-package views
+package fs
 
 import (
 	"fmt"
@@ -12,9 +12,9 @@ import (
 	"github.com/ramblingenzyme/ebookfs/pkg/library"
 )
 
-// StatsReader is the half of the library this package uses: the stats file is
+// statsReader is the part of the library statsFile uses: the stats file is
 // one aggregate read.
-type StatsReader interface {
+type statsReader interface {
 	Stats() (*library.Stats, error)
 }
 
@@ -24,10 +24,10 @@ type StatsReader interface {
 // the file is always current.
 type statsFile struct {
 	vfile.SnapshotFile
-	lib StatsReader
+	lib statsReader
 }
 
-func NewStatsFile(f *fs.FS, lib StatsReader) *statsFile {
+func newStatsFile(f *fs.FS, lib statsReader) *statsFile {
 	sf := &statsFile{lib: lib}
 	sf.SnapshotFile = vfile.NewSnapshotFile(newStat(f, "stats", 0o444), sf.content)
 
