@@ -5,8 +5,6 @@ import (
 	"sync"
 	"time"
 
-	"github.com/ramblingenzyme/go9p/fs"
-
 	"github.com/ramblingenzyme/ebookfs/internal/fs/vfile"
 )
 
@@ -67,31 +65,22 @@ func (l *CommandLog) Entries() []LogEntry {
 	return out
 }
 
-type LogFile struct {
-	vfile.SnapshotFile
-}
+func NewLogFile(cmdLog *CommandLog) *vfile.Generated {
+	return vfile.NewGenerated("log", func() ([]byte, error) {
+		entries := cmdLog.Entries()
+		if len(entries) == 0 {
+			return []byte("(no commands yet)\n"), nil
+		}
 
-func NewLogFile(f *fs.FS, cmdLog *CommandLog) *LogFile {
-	return &LogFile{
-		SnapshotFile: vfile.NewSnapshotFile(
-			newStat(f, "log", 0o444),
-			func() ([]byte, error) {
-				entries := cmdLog.Entries()
-				if len(entries) == 0 {
-					return []byte("(no commands yet)\n"), nil
-				}
+		var buf []byte
+		for _, e := range entries {
+			buf = fmt.Appendf(buf, "%s  %-30s  %s\n",
+				e.Timestamp.Format("2006-01-02 15:04:05"),
+				e.Command,
+				e.Result,
+			)
+		}
 
-				var buf []byte
-				for _, e := range entries {
-					buf = fmt.Appendf(buf, "%s  %-30s  %s\n",
-						e.Timestamp.Format("2006-01-02 15:04:05"),
-						e.Command,
-						e.Result,
-					)
-				}
-
-				return buf, nil
-			},
-		),
-	}
+		return buf, nil
+	})
 }

@@ -68,8 +68,6 @@ linters:
       require-specific: true
     errcheck:
       exclude-functions:
-        # Always returns nil.
-        - (*github.com/ramblingenzyme/go9p/fs.StaticDir).DeleteChild
         # Cleanup calls the std-error-handling preset below misses.
         - (*os.Root).Remove
     staticcheck:

@@ -1,51 +1,54 @@
-// Package fs is the 9P frontend. It holds the views and the inbox, and New
-// assembles them with the subpackages onto a go9p filesystem and serves it.
+// Package fs is the 9P frontend. It lays the library out as a tree of
+// directories and files, and New serves it.
 package fs
 
 import (
 	"context"
 	"fmt"
 	"log/slog"
-	"sync"
+	"net"
+	"os"
 	"time"
 
-	"github.com/ramblingenzyme/go9p"
-	"github.com/ramblingenzyme/go9p/fs"
-	"github.com/ramblingenzyme/go9p/proto"
-
+	"github.com/ramblingenzyme/ebookfs/internal/fs/book"
+	"github.com/ramblingenzyme/ebookfs/internal/fs/catalog"
 	"github.com/ramblingenzyme/ebookfs/internal/fs/ctl"
-	"github.com/ramblingenzyme/ebookfs/internal/fs/registry"
 	"github.com/ramblingenzyme/ebookfs/internal/fs/vfile"
+	"github.com/ramblingenzyme/ebookfs/internal/ninep"
 	"github.com/ramblingenzyme/ebookfs/pkg/library"
 )
 
 type Server struct {
-	ebookfs  *fs.FS
-	root     *fs.StaticDir
-	go9pSrv  *go9p.Server
-	listen   string
-	shutdown func() // closes frontend resources (search cleanup)
+	ninep  *ninep.Server
+	search *searchDir
+	listen string
 }
 
 func (s *Server) Name() string { return "9P" }
 
 func (s *Server) Serve() error {
+	l, err := net.Listen("tcp", s.listen)
+	if err != nil {
+		return err
+	}
+
 	slog.Info("serving 9P", "listen", s.listen)
-	return s.go9pSrv.Serve(s.listen)
+
+	return s.ninep.Serve(l)
 }
 
-// Shutdown closes the listener and waits out active connections against ctx's
-// deadline, then releases the frontend's own resources.
+// Shutdown closes the listener and waits for the requests in progress until
+// ctx's deadline, then releases the frontend's own resources.
 func (s *Server) Shutdown(ctx context.Context) error {
-	err := s.go9pSrv.Shutdown(ctx)
-	s.shutdown()
+	err := s.ninep.Shutdown(ctx)
+	s.search.Close()
 
 	return err
 }
 
 // Library is the union of what the frontend's parts declare.
 type Library interface {
-	registry.Editor
+	book.Library
 	ctl.Library
 	ingester
 	statsReader
@@ -63,105 +66,67 @@ type Config struct {
 
 // New wires everything without starting the listener, so the wiring can be
 // tested without blocking.
-//
-// ponytail: go9p's Wstat writes a client's new name and mode into the node,
-// IgnorePermissions passes every check, and no synthetic node overrides
-// WriteStat. `mv by-tag/sf by-tag/sci-fi` renames the listing without changing
-// any book's tags, and the registry drifts from it until restart. Reject
-// WriteStat on the synthetic nodes, or accept only a length change, once a
-// client is seen doing it.
 func New(lib Library, cfg Config) (*Server, error) {
-	ebookfs, root := fs.NewFS("glenda", "glenda", 0o555, fs.IgnorePermissions())
-	reg := registry.NewBookRegistry(ebookfs, lib)
-
-	if err := lib.AddHook(reg); err != nil {
-		return nil, fmt.Errorf("registering book registry: %w", err)
+	books := catalog.New()
+	if err := lib.AddHook(books); err != nil {
+		return nil, fmt.Errorf("registering book catalog: %w", err)
 	}
 
-	ebookfs.CreateFile = vfile.DispatchCreate
-
-	// Each view self-registers with the registry on construction.
-	allBooks := newAllBooksDir(reg)
-	byAuthor := newByAuthorDir(reg)
-	byID := newByIDDir(reg)
-	bySeries := newBySeriesDir(reg)
-	bySubjects := newBySubjectsDir(reg)
-	byTag := newByTagDir(reg)
-	byStatus := newByStatusDir(reg)
-	recent := newRecentDir(reg)
-	stats := newStatsFile(ebookfs, lib)
-
-	books, err := lib.Search(library.Query{})
+	all, err := lib.Search(library.Query{})
 	if err != nil {
 		return nil, fmt.Errorf("loading books: %w", err)
 	}
 
-	reg.Load(books...)
+	books.Load(all)
 
+	src := &book.Source{Catalog: books, Library: lib}
+	search := newSearchDir(src, lib, cfg.SearchTTL, cfg.SearchMaxHandles)
 	cmdLog := ctl.NewCommandLog(100)
-	search := newSearchDir(ebookfs, reg, cfg.SearchTTL, cfg.SearchMaxHandles)
 
-	for _, n := range []fs.FSNode{
-		newInboxDir(ebookfs, lib),
-		allBooks, byAuthor, byID, bySeries, bySubjects, byTag, byStatus, recent, stats,
-		ctl.NewCtlFile(ebookfs, lib, cmdLog),
-		ctl.NewLogFile(ebookfs, cmdLog),
-		ctl.NewHelpFile(ebookfs),
-		search,
-	} {
-		if err := root.AddChild(n); err != nil {
-			return nil, fmt.Errorf("building root: %w", err)
-		}
+	root, err := newRootDir(
+		newBooksDir(src), newByAuthorDir(src), newByIDDir(src), newBySeriesDir(src),
+		newBySubjectsDir(src), newByTagDir(src), newByStatusDir(src), newRecentDir(src),
+		search, newInboxDir(lib), newStatsFile(lib),
+		ctl.NewCtlFile(lib, cmdLog), ctl.NewLogFile(cmdLog), ctl.NewHelpFile(),
+	)
+	if err != nil {
+		return nil, fmt.Errorf("building root: %w", err)
 	}
 
-	return &Server{
-		ebookfs:  ebookfs,
-		root:     root,
-		go9pSrv:  go9p.NewServer(&serialConns{Srv: ebookfs.Server()}),
-		listen:   cfg.Listen,
-		shutdown: search.Close,
-	}, nil
+	return &Server{ninep: ninep.NewServer(root), search: search, listen: cfg.Listen}, nil
 }
 
-// serialConns works around two go9p v0.25.1 races. Drop each half once the
-// fork fixes it.
-//
-// NewConn runs on one goroutine per accepted connection and bumps an unguarded
-// id counter, so two clients connecting at once can share an id, and with it
-// the per-fid write buffers that id keys.
-//
-// Each message is handled on its own goroutine, so a Twalk can run before the
-// Tclunk sent ahead of it. plan9port's lib9pclient, and the 9fans client that
-// ports it, reuse a fid number once its Tclunk is sent, and such a walk fails
-// with "newfid already in use".
-type serialConns struct {
-	go9p.Srv
-	mu sync.Mutex
+type rootDir struct {
+	vfile.Node
+
+	nodes  []ninep.Node
+	byName map[string]ninep.Node
 }
 
-func (s *serialConns) NewConn() go9p.Conn {
-	s.mu.Lock()
-	defer s.mu.Unlock()
+// newRootDir reads each node's name once. A file manager on a mount keeps
+// probing the root for names such as .Trash, and asking every node on each
+// probe would run the stats file's query.
+func newRootDir(nodes ...ninep.Node) (*rootDir, error) {
+	d := &rootDir{vfile.DirNode("/"), nodes, make(map[string]ninep.Node, len(nodes))}
 
-	return s.Srv.NewConn()
-}
-
-// clunkGrace bounds the wait for a Tclunk already in flight. The handler
-// deletes the fid on entry, so a few scheduler turns are enough.
-const clunkGrace = 20 * time.Millisecond
-
-// ponytail: retrying guesses that a clunk is in flight; a client that really
-// reuses a live fid waits clunkGrace before its error. Handling fid-table
-// messages in arrival order in the fork removes the guess.
-func (s *serialConns) Walk(c go9p.Conn, t *proto.TWalk) (proto.FCall, error) {
-	deadline := time.Now().Add(clunkGrace)
-
-	for {
-		resp, err := s.Srv.Walk(c, t)
-		if e, ok := resp.(*proto.RError); !ok || e.Ename != "newfid already in use" || time.Now().After(deadline) {
-			return resp, err
+	for _, n := range nodes {
+		s, err := n.Stat()
+		if err != nil {
+			return nil, err
 		}
 
-		time.Sleep(time.Millisecond)
+		d.byName[s.Name] = n
 	}
+
+	return d, nil
+}
+
+func (d *rootDir) List() ([]ninep.Node, error) { return d.nodes, nil }
+
+func (d *rootDir) Walk(name string) (ninep.Node, error) {
+	if n, ok := d.byName[name]; ok {
+		return n, nil
+	}
+
+	return nil, os.ErrNotExist
 }

@@ -16,10 +16,21 @@ type field struct {
 	// edits converts string input to typed Edits. Error return is for input
 	// parsing failures (e.g. strconv.Atoi); validation against the book's current
 	// state is centralized in book.Validate, so this needs no snapshot.
+	//
+	// nil makes the field read-only.
 	edits func(string) (library.Edits, error)
 }
 
 var fields = map[string]field{
+	"id": {
+		get: func(b *library.Book) string { return strconv.FormatInt(b.ID(), 10) },
+	},
+	"pubdate": {
+		get: func(b *library.Book) string { return b.Pubdate() },
+	},
+	"identifiers": {
+		get: func(b *library.Book) string { return formatIdentifiers(b.Identifiers()) },
+	},
 	"status": {
 		get: func(b *library.Book) string { return b.Status() },
 		edits: func(s string) (library.Edits, error) {

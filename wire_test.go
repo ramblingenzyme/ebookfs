@@ -68,8 +68,6 @@ func TestWireDotDot(t *testing.T) {
 	})
 
 	t.Run("from a book", func(t *testing.T) {
-		t.Skip("go9p gives a book one parent, the listing it was last added to; unskip with the 9P server rewrite (ptah t5nv)")
-
 		w := wiretest.Dial(t, addr)
 		listings := []string{
 			"/books", "/by-author/Frank Herbert", "/by-series/Saga", "/by-tag/t1", "/by-subjects/s1",
@@ -227,8 +225,6 @@ func TestWireWstat(t *testing.T) {
 	const fid = 1
 
 	t.Run("refused", func(t *testing.T) {
-		t.Skip("go9p stores any wstat in the node; unskip with the 9P server rewrite (ptah t5nv)")
-
 		w := wiretest.Dial(t, addr)
 		refuse := func(name, change string, set func(*plan9.Dir)) {
 			w.Walk(wiretest.RootFid, fid, name)
@@ -303,6 +299,26 @@ func TestWireWstat(t *testing.T) {
 	})
 }
 
+// cp -p and mv set the mode of what they copy before closing it.
+func TestWireUploadTakesAMode(t *testing.T) {
+	p9, addr, _ := serveBooks(t)
+	w := wiretest.Dial(t, addr)
+
+	upload(w, 1, "dune.epub", string(epubtest.Bytes(epubtest.Simple("Dune", "Frank Herbert"), nil)))
+	// Linux v9fs walks to a file it has created, to get a fid that is not open.
+	w.Walk(wiretest.RootFid, 2, "inbox/dune.epub")
+	w.RPC(wiretest.WstatCall(t, 2, func(d *plan9.Dir) { d.Mode = 0o600 }))
+	w.RPC(wiretest.ClunkCall(1))
+
+	if got := p9.ls("/books"); !slices.Equal(got, []string{"Dune"}) {
+		t.Errorf("books %q", got)
+	}
+
+	if got := p9.ls("/inbox"); len(got) != 0 {
+		t.Errorf("inbox lists %q after the ingest", got)
+	}
+}
+
 func TestWireFlush(t *testing.T) {
 	_, addr, _ := serveBooks(t)
 
@@ -323,8 +339,6 @@ func TestWireFlush(t *testing.T) {
 	// would be taken for the answer to another request. The clunk may finish or
 	// be dropped, and both are correct.
 	t.Run("in flight", func(t *testing.T) {
-		t.Skip("go9p answers a Tflush at once and still sends the flushed reply; unskip with the 9P server rewrite (ptah t5nv)")
-
 		w := wiretest.Dial(t, addr)
 		// Ingest syncs to disk, so its clunk is still running when the flush
 		// arrives.
@@ -354,8 +368,6 @@ func TestWireFlush(t *testing.T) {
 }
 
 func TestWireDisconnect(t *testing.T) {
-	t.Skip("go9p closes no fid when a connection drops; unskip with the 9P server rewrite (ptah t5nv)")
-
 	p9, addr, root := serveBooks(t, epubtest.Simple("Dune", "Frank Herbert"))
 	w := wiretest.Dial(t, addr)
 

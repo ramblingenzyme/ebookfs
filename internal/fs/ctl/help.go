@@ -4,8 +4,6 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/ramblingenzyme/go9p/fs"
-
 	"github.com/ramblingenzyme/ebookfs/internal/fs/vfile"
 )
 
@@ -79,8 +77,6 @@ func helpText() string {
 	return b.String()
 }
 
-func NewHelpFile(f *fs.FS) *vfile.SnapshotFile {
-	help := vfile.NewSnapshotFile(newStat(f, "help", 0o444), func() ([]byte, error) { return []byte(helpText()), nil })
-
-	return &help
+func NewHelpFile() *vfile.Generated {
+	return vfile.NewGenerated("help", func() ([]byte, error) { return []byte(helpText()), nil })
 }

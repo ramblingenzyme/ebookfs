@@ -5,204 +5,131 @@ import (
 	"errors"
 	"testing"
 
-	"github.com/ramblingenzyme/go9p/fs"
+	"9fans.net/go/plan9"
 
 	"github.com/ramblingenzyme/ebookfs/internal/fs/vfile"
 )
 
-var errLoad = errors.New("load failed")
-
-func newFS() *fs.FS {
-	f, _ := fs.NewFS("glenda", "glenda", 0o555, fs.IgnorePermissions())
-
-	return f
+type write struct {
+	off  int64
+	data string
 }
 
-type closeSpy struct {
-	*bytes.Reader
-	closed bool
-}
+func TestEdit(t *testing.T) {
+	const untouched = "nothing committed"
 
-func (r *closeSpy) Close() error {
-	r.closed = true
-	return nil
-}
-
-func TestReadAtFile(t *testing.T) {
-	stat := vfile.NewStat(newFS(), "reader", 0o444)
-
-	failing := vfile.NewReadAtFile(stat, func() (vfile.ReaderAtCloser, error) { return nil, errLoad })
-	if err := failing.Open(1, 0); !errors.Is(err, errLoad) {
-		t.Errorf("Open err = %v, want the open func's", err)
-	}
-
-	r := &closeSpy{Reader: bytes.NewReader([]byte("data"))}
-	f := vfile.NewReadAtFile(stat, func() (vfile.ReaderAtCloser, error) { return r, nil })
-
-	if _, err := f.Read(1, 0, 4); err == nil {
-		t.Error("Read of an unopened fid succeeded")
-	}
-
-	if err := f.Open(1, 0); err != nil {
-		t.Fatal(err)
-	}
-
-	if got, err := f.Read(1, 0, 4); err != nil || string(got) != "data" {
-		t.Errorf("Read = %q, %v", got, err)
-	}
-
-	_ = f.Close(1)
-
-	if !r.closed {
-		t.Error("Close left the fid's reader open")
-	}
-}
-
-func TestSnapshotFile(t *testing.T) {
-	stat := vfile.NewStat(newFS(), "snap", 0o444)
-
-	failing := vfile.NewSnapshotFile(stat, func() ([]byte, error) { return nil, errLoad })
-	if err := failing.Open(1, 0); !errors.Is(err, errLoad) {
-		t.Errorf("Open err = %v, want the load func's", err)
-	}
-
-	f := vfile.NewSnapshotFile(stat, func() ([]byte, error) { return []byte("data"), nil })
-
-	if _, err := f.Read(1, 0, 4); err == nil {
-		t.Error("Read of an unopened fid succeeded")
-	}
-
-	if err := f.Open(1, 0); err != nil {
-		t.Fatal(err)
-	}
-
-	if got, err := f.Read(1, 0, 4); err != nil || string(got) != "data" {
-		t.Errorf("Read = %q, %v", got, err)
-	}
-}
-
-func TestClampRead(t *testing.T) {
-	data := []byte("Hello World")
-
-	tests := []struct {
-		name   string
-		offset uint64
-		count  uint64
-		want   string
+	for _, c := range []struct {
+		name, seed string
+		writes     []write
+		want       string
+		fails      bool
 	}{
-		{"normal", 0, 5, "Hello"},
-		{"middle", 6, 5, "World"},
-		{"beyond end", 6, 100, "World"},
-		{"at end", 11, 5, ""},
-		{"past end", 20, 5, ""},
-		{"zero count", 0, 0, ""},
-		{"full", 0, 11, "Hello World"},
-		{"overflow offset+count", 8, 1 << 62, "rld"},
-	}
+		{"nothing written", "old", nil, untouched, false},
+		{"an empty write", "old", []write{{0, ""}}, untouched, false},
+		{"no seed", "", []write{{0, "hel"}, {3, "lo"}}, "hello", false},
+		{"append", "old", []write{{3, "er"}}, "older", false},
+		{"in the middle", "original", []write{{2, "XY"}}, "orXYinal", false},
+		{"shorter from the start", "original", []write{{0, "new"}}, "new", false},
+		{"shorter from the start in two", "original", []write{{0, "ne"}, {2, "w"}}, "new", false},
+		{"past a gap", "", []write{{2, "x"}}, "\x00\x00x", false},
+		{"exactly the maximum", "", []write{{0, "0123456789"}}, "0123456789", false},
+		// Committing would keep the part that fit.
+		{"past the maximum", "", []write{{0, "012345678"}, {9, "9a"}}, untouched, true},
+		{"offset past the maximum", "", []write{{11, "x"}}, untouched, true},
+		{"offset that would wrap", "", []write{{1<<63 - 1, "x"}}, untouched, true},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			got := untouched
+			e := &vfile.Edit{Seed: []byte(c.seed), Max: 10, Commit: func(data []byte) error {
+				got = string(data)
+				return nil
+			}}
 
-	for _, tc := range tests {
-		t.Run(tc.name, func(t *testing.T) {
-			got := vfile.ClampRead(data, tc.offset, tc.count)
-			if string(got) != tc.want {
-				t.Errorf("got %q, want %q", got, tc.want)
+			for _, w := range c.writes {
+				_, _ = e.WriteAt([]byte(w.data), w.off)
+			}
+
+			if err := e.Close(); (err != nil) != c.fails || got != c.want {
+				t.Errorf("committed %q, %v; want %q", got, err, c.want)
 			}
 		})
 	}
 }
 
-func TestWriteBufferBasic(t *testing.T) {
-	w := vfile.NewWriteBuffer(100)
+// Content and Seed can share an array.
+func TestEditLeavesItsContentAlone(t *testing.T) {
+	old := []byte("old")
+	e := &vfile.Edit{Content: old, Seed: old, Max: 10, Commit: func([]byte) error { return nil }}
 
-	// Write data.
-	n, err := w.Write(1, 0, []byte("hello"), nil)
-	if err != nil {
+	if _, err := e.WriteAt([]byte("new"), 0); err != nil {
 		t.Fatal(err)
 	}
 
-	if n != 5 {
-		t.Errorf("n = %d", n)
+	p := make([]byte, 3)
+	if _, err := e.ReadAt(p, 0); err != nil || string(p) != "old" {
+		t.Errorf("read %q, %v after a write", p, err)
 	}
+}
 
-	// Commit.
-	var committed []byte
+func TestCommand(t *testing.T) {
+	var ran []string
 
-	err = w.Commit(1, func(buf []byte) error {
-		committed = buf
+	c := vfile.NewCommand("/ctl", func() string { return "hint" }, func(line string) error {
+		ran = append(ran, line)
 		return nil
 	})
-	if err != nil {
-		t.Fatal(err)
+
+	for _, s := range []string{" \n", " add-tag x 1\n"} {
+		h, err := c.Open(plan9.ORDWR)
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		p := make([]byte, 4)
+		if _, err := h.ReadAt(p, 0); err != nil || string(p) != "hint" {
+			t.Errorf("read %q, %v", p, err)
+		}
+
+		_, _ = h.WriteAt([]byte(s), 0)
+
+		if err := h.Close(); err != nil {
+			t.Fatal(err)
+		}
 	}
 
-	if string(committed) != "hello" {
-		t.Errorf("committed = %q", committed)
-	}
-}
-
-func TestWriteBufferOffsetOverflow(t *testing.T) {
-	w := vfile.NewWriteBuffer(10)
-
-	// Offset alone past the max.
-	_, err := w.Write(1, 11, []byte("x"), nil)
-	if err == nil {
-		t.Error("offset past max should error")
-	}
-}
-
-func TestWriteBufferSeed(t *testing.T) {
-	w := vfile.NewWriteBuffer(100)
-
-	seed := func() []byte { return []byte("original") }
-
-	_, err := w.Write(1, 2, []byte("XY"), seed)
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	var committed []byte
-
-	if err := w.Commit(1, func(buf []byte) error {
-		committed = buf
-		return nil
-	}); err != nil {
-		t.Fatal(err)
-	}
-
-	if string(committed) != "orXYinal" {
-		t.Errorf("got %q", committed)
+	if len(ran) != 1 || ran[0] != "add-tag x 1" {
+		t.Errorf("ran %q", ran)
 	}
 }
 
-func TestWriteBufferEmptyWrite(t *testing.T) {
-	w := vfile.NewWriteBuffer(100)
+type closeSpy struct {
+	*bytes.Reader
+	closed int
+}
 
-	n, err := w.Write(1, 0, nil, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
+func (r *closeSpy) Close() error {
+	r.closed++
+	return nil
+}
 
-	if n != 0 {
-		t.Errorf("n = %d for empty write", n)
+func TestReadOnlyClosesItsReader(t *testing.T) {
+	r := &closeSpy{}
+	vfile.ReadOnly(r).Discard()
+
+	if err := vfile.ReadOnly(r).Close(); err != nil || r.closed != 2 {
+		t.Errorf("closed %d times, %v; want once by Discard and once by Close", r.closed, err)
 	}
 }
 
-func TestWriteBufferCommitTextBlank(t *testing.T) {
-	w := vfile.NewWriteBuffer(100)
-	if _, err := w.Write(1, 0, []byte("   "), nil); err != nil {
-		t.Fatal(err)
+func TestGeneratedFailsToOpenWithItsLoad(t *testing.T) {
+	errLoad := errors.New("load failed")
+	g := vfile.NewGenerated("stats", func() ([]byte, error) { return nil, errLoad })
+
+	if _, err := g.Open(0); !errors.Is(err, errLoad) {
+		t.Errorf("open: %v, want the load's error", err)
 	}
 
-	called := false
-
-	err := w.CommitText(1, func(s string) error {
-		called = true
-		return nil
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	if called {
-		t.Error("blank text should not call commit")
+	if d, err := g.Stat(); err != nil || d.Name != "stats" {
+		t.Errorf("stat %v, %v; want it still listed", d, err)
 	}
 }

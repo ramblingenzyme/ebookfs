@@ -5,76 +5,82 @@ import (
 	"sync"
 	"testing"
 
+	"github.com/ramblingenzyme/ebookfs/internal/fs/book"
+	"github.com/ramblingenzyme/ebookfs/internal/fs/catalog"
 	"github.com/ramblingenzyme/ebookfs/internal/testing/epubtest"
 	"github.com/ramblingenzyme/ebookfs/pkg/library"
 )
 
-// A requery once rewrote the results listing outside the registry lock, so it
-// raced registry events with concurrent map writes. Run under -race. The last
-// requery must also settle on exactly the matching books.
-func TestRequeryRacingRegistryEvents(t *testing.T) {
-	const perTag = 20
-
-	books := taggedBooks(t, perTag, "sci-fi", "fantasy")
-	d := newSearch(t, 0, 0)
-	h := d.allocateHandle()
-
-	var wg sync.WaitGroup
-
-	wg.Go(func() {
-		for i := range 200 {
-			tag := []string{"sci-fi", "fantasy"}[i%2]
-			h.executeSearch(library.Query{Tags: []string{tag}}, "tag:"+tag)
-		}
-	})
-	wg.Go(func() {
-		for i := range 200 {
-			h.reg.Load(books[i%len(books)])
-		}
-	})
-	wg.Go(func() {
-		for range 200 {
-			_ = h.currentQueryText()
-			_ = h.lastQuery()
-		}
-	})
-	wg.Wait()
-
-	h.executeSearch(library.Query{Tags: []string{"sci-fi"}}, "tag:sci-fi")
-
-	if got := len(h.results.Children()); got != perTag {
-		t.Errorf("results list %d books, want %d", got, perTag)
-	}
-}
-
-// taggedBooks files n books under each tag in a real library, since a Book
-// can only come from one.
-func taggedBooks(t *testing.T, n int, tags ...string) []*library.Book {
-	t.Helper()
-
+// Results kept from before an edit or a new query must not outlast it. Run
+// under -race.
+func TestResultsFollowQueriesAndEdits(t *testing.T) {
 	dir := t.TempDir()
 
-	l, err := library.Open(library.Config{Root: dir + "/lib", InboxTemp: dir + "/tmp", IndexPath: dir + "/index.db"})
+	lib, err := library.Open(library.Config{Root: dir + "/lib", InboxTemp: dir + "/tmp", IndexPath: dir + "/index.db"})
 	epubtest.Must(t, err)
-	t.Cleanup(func() { l.Close() })
+	t.Cleanup(func() { lib.Close() })
 
-	var books []*library.Book
+	books := catalog.New()
+	epubtest.Must(t, lib.AddHook(books))
 
-	for i := range n * len(tags) {
-		h, err := l.CreateIngest("")
+	const count = 10
+
+	for i := range count {
+		h, err := lib.CreateIngest("")
 		epubtest.Must(t, err)
 
 		_, err = h.WriteAt(epubtest.Stored(epubtest.Simple(fmt.Sprint("Book ", i), "A"), nil), 0)
 		epubtest.Must(t, err)
 
-		b, err := h.Ingest()
+		_, err = h.Ingest()
 		epubtest.Must(t, err)
-
-		b, err = l.Edit(b.ID(), library.Edits{Tags: &[]string{tags[i%len(tags)]}})
-		epubtest.Must(t, err)
-
-		books = append(books, b)
 	}
 
-	return books
+	d := newSearchDir(&book.Source{Catalog: books, Library: lib}, lib, 0, 0)
+	h := d.allocateHandle()
+	query := func(tag string) { h.setQuery(library.Query{Tags: []string{tag}}, "tag:"+tag) }
+
+	var wg sync.WaitGroup
+
+	wg.Go(func() {
+		for i := range 100 {
+			query([]string{"a", "b"}[i%2])
+		}
+	})
+	wg.Go(func() {
+		for id := range int64(count) {
+			if _, err := lib.Edit(id+1, library.Edits{Tags: &[]string{"a"}}); err != nil {
+				t.Error(err)
+			}
+		}
+	})
+	wg.Go(func() {
+		for range 100 {
+			if _, err := h.resultsDir().List(); err != nil {
+				t.Error(err)
+			}
+		}
+	})
+	wg.Wait()
+
+	for tag, want := range map[string]int{"a": count, "b": 0} {
+		query(tag)
+
+		if nodes, err := h.resultsDir().List(); err != nil || len(nodes) != want {
+			t.Errorf("tag:%s lists %d books, %v; want %d", tag, len(nodes), err, want)
+		}
+	}
+
+	epubtest.Must(t, lib.Delete(1))
+	query("a")
+
+	if _, err := h.resultsDir().List(); err != nil {
+		t.Fatal(err)
+	}
+
+	epubtest.Must(t, lib.Delete(2))
+
+	if nodes, _ := h.resultsDir().List(); len(nodes) != count-2 {
+		t.Errorf("results list %d books after two deletes, want %d", len(nodes), count-2)
+	}
 }

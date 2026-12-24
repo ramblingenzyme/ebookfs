@@ -1295,8 +1295,6 @@ func TestKOSyncFollowsTheBook(t *testing.T) {
 
 // A generated name can collide with a book literally titled that way.
 func TestGeneratedNamesDoNotCollideWithTitles(t *testing.T) {
-	t.Skip("known gap, marked ponytail on disambiguatedName")
-
 	cfg, _, ninep, _ := serveConfig(t)
 	p9, stop := start(t, cfg, ninep)
 
