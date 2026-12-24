@@ -5,13 +5,12 @@
 //     name. One with no author is allowed.
 //   - A series position that is not a single number is read as 1. The file is
 //     not changed.
-//   - Changing a book's title clears its sort title, which described the old
-//     title.
 //   - The file's one author sort string is split into a sort name per author,
 //     and joined again on write. splitSort and joinSort say how.
 package pdf
 
 import (
+	"github.com/ramblingenzyme/ebookfs/internal/sliceutil"
 	"github.com/ramblingenzyme/ebookfs/pkg/library/internal/book"
 	"github.com/ramblingenzyme/ebookfs/pkg/library/internal/formats"
 	pdffile "github.com/ramblingenzyme/ebookfs/pkg/pdf"
@@ -32,22 +31,31 @@ func bib(b *pdffile.Book) (*book.Bib, error) {
 		return nil, formats.ErrNoTitle
 	}
 
-	bib := &book.Bib{
-		Title:       b.Title,
-		SortTitle:   b.SortTitle,
-		Authors:     splitSort(b.Authors, b.AuthorSort),
-		Description: b.Description,
-		Language:    b.Language,
-		Publisher:   b.Publisher,
-		Rights:      b.Rights,
-		Pubdate:     b.Pubdate(),
-		Subjects:    b.Subjects,
-		Series:      formats.ReadSeries(b.Series, seriesIndexPattern),
-		Identifiers: b.Identifiers(),
+	bib := read(b)
+	formats.FixPosition(bib.Series, seriesIndexPattern)
+
+	return &bib, nil
+}
+
+// read returns what the file holds, an invalid series position included, so
+// that write can put back what an edit does not change.
+func read(b *pdffile.Book) book.Bib {
+	bib := book.Bib{
+		Title:        b.Title,
+		SortTitle:    b.SortTitle,
+		Authors:      splitSort(b.Authors, b.AuthorSort),
+		Description:  b.Description,
+		Language:     b.Language,
+		Publisher:    b.Publisher,
+		Rights:       b.Rights,
+		Pubdate:      b.Pubdate(),
+		Subjects:     b.Subjects,
+		Contributors: sliceutil.Map(b.Contributors, func(name string) book.Contributor { return book.Contributor{Name: name} }),
+		Identifiers:  b.Identifiers(),
 	}
-	for _, name := range b.Contributors {
-		bib.Contributors = append(bib.Contributors, book.Contributor{Name: name})
+	if b.Series != nil {
+		bib.Series = &book.SeriesRef{Name: b.Series.Name, Index: b.Series.Index}
 	}
 
-	return bib, nil
+	return bib
 }

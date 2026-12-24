@@ -1,9 +1,11 @@
 package pdf
 
 import (
+	"cmp"
 	"slices"
 	"strings"
 
+	"github.com/ramblingenzyme/ebookfs/internal/sliceutil"
 	"github.com/ramblingenzyme/ebookfs/pkg/library/internal/book"
 )
 
@@ -42,15 +44,7 @@ func joinSort(authors []book.Author) string {
 		return ""
 	}
 
-	parts := make([]string, len(authors))
-	for i, a := range authors {
-		parts[i] = a.SortName
-		if parts[i] == "" {
-			parts[i] = a.Name
-		}
-	}
-
-	return strings.Join(parts, sortSep)
+	return strings.Join(sliceutil.Map(authors, func(a book.Author) string { return cmp.Or(a.SortName, a.Name) }), sortSep)
 }
 
 // withoutEchoes clears each sort name that only repeats the author's name,
@@ -67,10 +61,5 @@ func withoutEchoes(authors []book.Author) []book.Author {
 }
 
 func names(authors []book.Author) []string {
-	out := make([]string, len(authors))
-	for i, a := range authors {
-		out[i] = a.Name
-	}
-
-	return out
+	return sliceutil.Map(authors, func(a book.Author) string { return a.Name })
 }

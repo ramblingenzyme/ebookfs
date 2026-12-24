@@ -57,6 +57,74 @@ func TestEveryEditFieldIsCoreOrOptional(t *testing.T) {
 	}
 }
 
+// Fill sets every field of both, so a field missing from Apply keeps the old
+// value.
+func TestApplySetsEveryBibField(t *testing.T) {
+	var (
+		b Bib
+		e Edits
+	)
+
+	filltest.Fill(&e, map[string]any{
+		"Authors.ID": int64(0), "Rating": new(4.5), "Cover": new([]byte{1}), "Fields": &map[string][]string{"volume": {"2"}, "gone": nil},
+	})
+
+	b.Fields = map[string][]string{"volume": {"1"}, "gone": {"x"}, "kept": {"y"}}
+
+	want := Bib{
+		Title: *e.Title, SortTitle: *e.SortTitle, Authors: *e.Authors, Series: &SeriesRef{Name: *e.Series, Index: *e.SeriesIndex},
+		Language: *e.Language, Publisher: *e.Publisher, Rights: *e.Rights, Description: *e.Description, Subjects: *e.Subjects,
+		Contributors: *e.Contributors, Fields: map[string][]string{"volume": {"2"}, "kept": {"y"}},
+	}
+
+	got := e.Apply(b)
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("Apply = %+v, want %+v", got, want)
+	}
+
+	if again := (Edits{}).Apply(got); !reflect.DeepEqual(again, got) {
+		t.Errorf("an empty edit changed %+v to %+v", got, again)
+	}
+
+	if b.Fields["volume"][0] != "1" || len(b.Fields) != 3 {
+		t.Errorf("Apply changed its argument: %v", b.Fields)
+	}
+
+	v := reflect.ValueOf(got)
+	for i := range v.NumField() {
+		readOnly := []string{"Pubdate", "Identifiers", "CoverPath", "CoverSize"}
+		if name := v.Type().Field(i).Name; v.Field(i).IsZero() && !slices.Contains(readOnly, name) {
+			t.Errorf("no edit sets Bib.%s", name)
+		}
+	}
+}
+
+func TestApplyTitleAndSeries(t *testing.T) {
+	b := Bib{Title: "The T", SortTitle: "T, The", Series: &SeriesRef{Name: "S", Index: "2.2.1"}}
+
+	for name, tc := range map[string]struct {
+		b    Bib
+		e    Edits
+		want Bib
+	}{
+		"same title":           {b, Edits{Title: new("The T")}, b},
+		"new title":            {b, Edits{Title: new("N")}, Bib{Title: "N", Series: b.Series}},
+		"title and sort":       {b, Edits{Title: new("N"), SortTitle: new("M")}, Bib{Title: "N", SortTitle: "M", Series: b.Series}},
+		"series name":          {b, Edits{Series: new("R")}, Bib{Title: "The T", SortTitle: "T, The", Series: &SeriesRef{Name: "R", Index: "2.2.1"}}},
+		"series index":         {b, Edits{SeriesIndex: new("3")}, Bib{Title: "The T", SortTitle: "T, The", Series: &SeriesRef{Name: "S", Index: "3"}}},
+		"no series":            {b, Edits{Series: new("")}, Bib{Title: "The T", SortTitle: "T, The"}},
+		"index without a name": {Bib{}, Edits{SeriesIndex: new("4")}, Bib{}},
+	} {
+		if got := tc.e.Apply(tc.b); !reflect.DeepEqual(got, tc.want) {
+			t.Errorf("%s: Apply = %+v, want %+v", name, got, tc.want)
+		}
+	}
+
+	if b.Series.Name != "S" || b.Series.Index != "2.2.1" {
+		t.Errorf("Apply changed its argument's series: %+v", b.Series)
+	}
+}
+
 func TestValidationError(t *testing.T) {
 	for _, tc := range []struct {
 		ve   ValidationError

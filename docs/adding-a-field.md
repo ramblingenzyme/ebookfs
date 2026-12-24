@@ -62,7 +62,8 @@ the row is missing.
    the file, and a signed one refuses it. A field some format cannot write gets a
    `Field` constant and a row in `Edits.OptionalFields`, and each format that
    does write it lists it in its own `OptionalFields`. Without the row, a format
-   that lacks the field accepts the edit and loses it.
+   that lacks the field accepts the edit and loses it. Set the field in
+   `Edits.Apply`, or every format accepts the edit and loses it.
 7. **`Validate`**: reject what the index or a path cannot hold. A multi-valued
    field rejects repeats, since the index keys each entry on (book, value).
    Keep frontend rules out of it: a value a view cannot list is the view's to
@@ -70,7 +71,7 @@ the row is missing.
    refused in those formats' `Check`.
 8. **The translation layers** (`pkg/library/internal/epub` and
    `pkg/library/internal/pdf`): in each format that holds the field, read it in
-   `bib` (`parse.go`), and apply it in `apply` (`write.go`). Add a multi-valued
+   `read` (`parse.go`), and set it in `write` (`write.go`). Add a multi-valued
    field to `dropRepeats` (`pkg/library/internal/formats/formats.go`), so a
    file that repeats a value cannot break the index.
 9. **`ImmutableBook`** (`immutable.go`): add a getter, cloning a slice.

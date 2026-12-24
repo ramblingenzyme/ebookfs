@@ -18,49 +18,12 @@ func FilingByAuthor(b *book.Bib) Filing {
 	return f
 }
 
-type series struct{ Name, Index string }
-
-// fileSeries is the Series type of any file format's package.
-type fileSeries interface{ ~struct{ Name, Index string } }
-
-// ReadSeries converts the series a file records, nil for none. A position that
-// valid does not match is read as 1.
-func ReadSeries[S fileSeries](s *S, valid *regexp.Regexp) *book.SeriesRef {
-	if s == nil {
-		return nil
+// FixPosition sets the position of s to 1 if valid does not match it. s may be
+// nil.
+func FixPosition(s *book.SeriesRef, valid *regexp.Regexp) {
+	if s != nil && !valid.MatchString(s.Index) {
+		s.Index = "1"
 	}
-
-	ref := series(*s)
-	if !valid.MatchString(ref.Index) {
-		ref.Index = "1"
-	}
-
-	return &book.SeriesRef{Name: ref.Name, Index: ref.Index}
-}
-
-// EditSeries applies a series edit to cur, the series the file records. An
-// edit may set only the name or only the index, and the other is kept from
-// cur. It returns nil, clearing the series, when the result has no name. That
-// includes an index edit on a book in no series.
-func EditSeries[S fileSeries](cur *S, e book.Edits) *S {
-	var s series
-	if cur != nil {
-		s = series(*cur)
-	}
-
-	if e.Series != nil {
-		s.Name = *e.Series
-	}
-
-	if e.SeriesIndex != nil {
-		s.Index = *e.SeriesIndex
-	}
-
-	if s.Name == "" {
-		return nil
-	}
-
-	return new(S(s))
 }
 
 type file interface {

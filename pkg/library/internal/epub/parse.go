@@ -5,21 +5,20 @@
 //     every path from them.
 //   - A series position the spec disallows is read as 1. The file is not
 //     changed.
-//   - Changing a book's title clears its sort title, which described the old
-//     title.
 package epub
 
 import (
 	"errors"
 	"regexp"
 
+	"github.com/ramblingenzyme/ebookfs/internal/sliceutil"
 	epubfile "github.com/ramblingenzyme/ebookfs/pkg/epub"
 	"github.com/ramblingenzyme/ebookfs/pkg/library/internal/book"
 	"github.com/ramblingenzyme/ebookfs/pkg/library/internal/formats"
 )
 
-func Parse(bpath string) (*book.Bib, error) {
-	b, err := epubfile.Open(bpath)
+func (epubFormat) Parse(path string) (*book.Bib, error) {
+	b, err := epubfile.Open(path)
 	if err != nil {
 		return nil, err
 	}
@@ -33,33 +32,39 @@ func bib(b *epubfile.Book) (*book.Bib, error) {
 		return nil, err
 	}
 
-	bib := &book.Bib{
-		Title:       b.Title,
-		SortTitle:   b.SortTitle,
-		Description: b.Description,
-		Language:    b.Language,
-		Publisher:   b.Publisher,
-		Rights:      b.Rights,
-		Pubdate:     b.Pubdate(),
-		Subjects:    b.Subjects,
-		Series:      formats.ReadSeries(b.Series, seriesIndexPattern),
-		Identifiers: b.Identifiers(),
-		CoverPath:   b.CoverPath(),
+	bib := read(b)
+	formats.FixPosition(bib.Series, seriesIndexPattern)
+
+	return &bib, nil
+}
+
+// read returns what the file holds, invalid values included, so that write can
+// put back what an edit does not change.
+func read(b *epubfile.Book) book.Bib {
+	bib := book.Bib{
+		Title:        b.Title,
+		SortTitle:    b.SortTitle,
+		Authors:      sliceutil.Map(b.Authors, func(a epubfile.Author) book.Author { return book.Author{Name: a.Name, SortName: a.SortName} }),
+		Description:  b.Description,
+		Language:     b.Language,
+		Publisher:    b.Publisher,
+		Rights:       b.Rights,
+		Pubdate:      b.Pubdate(),
+		Subjects:     b.Subjects,
+		Contributors: sliceutil.Map(b.Contributors, func(c epubfile.Contributor) book.Contributor { return book.Contributor(c) }),
+		Identifiers:  b.Identifiers(),
+		CoverPath:    b.CoverPath(),
 		// EpubSize is left to the library, which already stats the file.
 	}
-	for _, a := range b.Authors {
-		bib.Authors = append(bib.Authors, book.Author{Name: a.Name, SortName: a.SortName})
-	}
-
-	for _, c := range b.Contributors {
-		bib.Contributors = append(bib.Contributors, book.Contributor{Name: c.Name, Role: c.Role})
-	}
-
 	if bib.CoverPath != "" {
 		bib.CoverSize = b.Size(bib.CoverPath)
 	}
 
-	return bib, nil
+	if b.Series != nil {
+		bib.Series = &book.SeriesRef{Name: b.Series.Name, Index: b.Series.Index}
+	}
+
+	return bib
 }
 
 // seriesIndexPattern is EPUB 3.3 Appendix D.3.7's allowed value: "A single

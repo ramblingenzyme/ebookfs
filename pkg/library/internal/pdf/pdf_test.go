@@ -74,32 +74,23 @@ func TestEveryEditIsReadBack(t *testing.T) {
 	}
 }
 
-func TestTitleAndSeriesRules(t *testing.T) {
-	p := write(t, pdffile.Metadata{Title: "The T", SortTitle: "T, The", Series: &pdffile.Series{Name: "S", Index: "2.2.1"}})
-
-	b, err := format.Parse(p)
-	epubtest.Must(t, err)
-
-	if len(b.Authors) != 0 || b.Series.Index != "1" {
-		t.Errorf("authors %v, series %+v; want none, and position 1", b.Authors, b.Series)
-	}
+func TestSeriesPosition(t *testing.T) {
+	p := write(t, pdffile.Metadata{Title: "T", Series: &pdffile.Series{Name: "S", Index: "2.2.1"}})
 
 	for _, step := range []struct {
-		e      book.Edits
-		sort   string
-		series *pdffile.Series
+		e    book.Edits
+		read *book.SeriesRef
+		held *pdffile.Series
 	}{
-		{book.Edits{Title: new("The T")}, "T, The", &pdffile.Series{Name: "S", Index: "2.2.1"}},
-		{book.Edits{Title: new("New"), SeriesIndex: new("3")}, "", &pdffile.Series{Name: "S", Index: "3"}},
-		{book.Edits{Series: new("Other")}, "", &pdffile.Series{Name: "Other", Index: "3"}},
-		{book.Edits{Series: new("")}, "", nil},
-		{book.Edits{SeriesIndex: new("4")}, "", nil},
+		{book.Edits{Publisher: new("P")}, &book.SeriesRef{Name: "S", Index: "1"}, &pdffile.Series{Name: "S", Index: "2.2.1"}},
+		{book.Edits{SeriesIndex: new("3")}, &book.SeriesRef{Name: "S", Index: "3"}, &pdffile.Series{Name: "S", Index: "3"}},
+		{book.Edits{Series: new("")}, nil, nil},
 	} {
-		_, err := format.Rewrite(p, step.e)
+		b, err := format.Rewrite(p, step.e)
 		epubtest.Must(t, err)
 
-		if m := metadata(t, p); m.SortTitle != step.sort || !reflect.DeepEqual(m.Series, step.series) {
-			t.Errorf("sort title %q, series %+v; want %q, %+v", m.SortTitle, m.Series, step.sort, step.series)
+		if held := metadata(t, p).Series; !reflect.DeepEqual(b.Series, step.read) || !reflect.DeepEqual(held, step.held) {
+			t.Errorf("series read as %+v, held as %+v; want %+v, %+v", b.Series, held, step.read, step.held)
 		}
 	}
 }

@@ -61,14 +61,6 @@ func (epubFormat) Detect(path string) (bool, error) {
 	}
 }
 
-func (epubFormat) Parse(path string) (*book.Bib, error) {
-	return Parse(path)
-}
-
-func (epubFormat) Rewrite(path string, e book.Edits) (*book.Bib, error) {
-	return Rewrite(path, e)
-}
-
 // Open takes the cover's path from the index so that it never parses the
 // package document. The 9P read path opens a reader for every fid.
 func (epubFormat) Open(path, coverPath string) (formats.Reader, error) {

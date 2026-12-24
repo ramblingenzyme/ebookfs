@@ -15,3 +15,13 @@ func FirstOf[T any, K comparable](xs []T, key func(T) K) []T {
 		return repeat
 	})
 }
+
+// Map returns f of each element, or nil if there are none.
+func Map[T, U any](xs []T, f func(T) U) []U {
+	var out []U
+	for _, x := range xs {
+		out = append(out, f(x))
+	}
+
+	return out
+}

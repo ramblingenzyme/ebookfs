@@ -39,9 +39,6 @@ var ErrInvalidBook = errors.New("invalid book file")
 // upload.
 var ErrNoTitle = errors.New("no title")
 
-// ErrUnsupported means the format does not support this operation.
-var ErrUnsupported = errors.New("format does not support this operation")
-
 // IsIO reports whether err came from reading the file rather than from its
 // contents. pkg/epub passes I/O failures through unwrapped, so they keep their
 // *fs.PathError.
@@ -88,8 +85,6 @@ type Format interface {
 
 	// Rewrite applies edits to the file at path and returns the updated Bib,
 	// which may hold repeats as Parse's may.
-	//
-	// Returns ErrUnsupported if the format does not support in-place edits.
 	Rewrite(path string, e book.Edits) (*book.Bib, error)
 
 	// Open opens the file at path for content access. coverPath is
@@ -97,8 +92,7 @@ type Format interface {
 	Open(path, coverPath string) (Reader, error)
 
 	// TempPattern returns an os.CreateTemp pattern naming the temporary file
-	// a crash during Rewrite leaves beside the original. Formats that do not
-	// rewrite return "".
+	// a crash during Rewrite leaves beside the original.
 	TempPattern() string
 }
 
@@ -186,20 +180,9 @@ func (r *Registry) ByFormat(bf book.Format) (Format, error) {
 	return nil, fmt.Errorf("%w: %s", ErrUnknownFormat, bf)
 }
 
-// All returns the registered formats.
-func (r *Registry) All() []Format { return r.formats }
-
-// AllTempPatterns returns the non-empty temp patterns from all registered formats.
+// AllTempPatterns returns every registered format's TempPattern.
 func (r *Registry) AllTempPatterns() []string {
-	var out []string
-
-	for _, f := range r.formats {
-		if p := f.TempPattern(); p != "" {
-			out = append(out, p)
-		}
-	}
-
-	return out
+	return sliceutil.Map(r.formats, Format.TempPattern)
 }
 
 // Detect returns the first registered format whose Detect accepts path.

@@ -22,7 +22,7 @@ import (
 // current series, resolved against the live snapshot under the per-book lock.
 //
 // SortTitle follows the same nil/empty rules. Changing Title without a SortTitle
-// clears the sort title; package library/internal/epub applies that rule.
+// clears the sort title, which described the old one.
 type Edits struct {
 	// Bib fields (written to the book's file).
 	Title        *string
@@ -75,6 +75,53 @@ func (e Edits) HasBibEdits() bool {
 }
 
 func (e Edits) HasCoverEdit() bool { return e.Cover != nil }
+
+// Apply returns b with e's bib fields set. It does not set the cover, which b
+// names by its path in the file. b's slices and maps are left as they were.
+func (e Edits) Apply(b Bib) Bib {
+	if e.Title != nil && *e.Title != b.Title {
+		b.SortTitle = ""
+	}
+
+	set(&b.Title, e.Title)
+	set(&b.SortTitle, e.SortTitle)
+	set(&b.Description, e.Description)
+	set(&b.Language, e.Language)
+	set(&b.Publisher, e.Publisher)
+	set(&b.Rights, e.Rights)
+	set(&b.Authors, e.Authors)
+	set(&b.Subjects, e.Subjects)
+	set(&b.Contributors, e.Contributors)
+
+	if e.Series != nil || e.SeriesIndex != nil {
+		s := deref(b.Series)
+		set(&s.Name, e.Series)
+		set(&s.Index, e.SeriesIndex)
+
+		b.Series = &s
+		// The index can name a series the file lacks, as after a hand edit. An
+		// index-only edit then has no name to go with it.
+		if s.Name == "" {
+			b.Series = nil
+		}
+	}
+
+	if e.Fields != nil {
+		fields := map[string][]string{}
+		maps.Copy(fields, b.Fields)
+		maps.Copy(fields, *e.Fields)
+		maps.DeleteFunc(fields, func(_ string, values []string) bool { return len(values) == 0 })
+		b.Fields = fields
+	}
+
+	return b
+}
+
+func set[T any](field, value *T) {
+	if value != nil {
+		*field = *value
+	}
+}
 
 // Field names a field only some formats write (ADR-0040). A format's own fields
 // have no constant here.
