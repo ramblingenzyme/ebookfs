@@ -33,6 +33,8 @@ func (h *fakeHandle) WriteAt(p []byte, off int64) (int, error) {
 	return len(p), nil
 }
 
+func (*fakeHandle) Discard() {}
+
 func (h *fakeHandle) Ingest() (*library.Book, error) {
 	return nil, h.ingestErr
 }

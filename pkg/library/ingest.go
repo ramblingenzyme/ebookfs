@@ -14,11 +14,16 @@ import (
 	"github.com/ramblingenzyme/ebookfs/pkg/library/internal/formats"
 )
 
-// IngestHandle stages a book upload. The frontend writes the bytes, then
-// calls Ingest, which files the book and removes the temporary file.
+// IngestHandle stages a book upload. The caller writes the bytes, then ends
+// with Ingest or Discard. Until one of them runs, the temporary file stays.
 type IngestHandle interface {
 	io.WriterAt
+	// Ingest files the book and removes the temporary file, whether or not it
+	// succeeds.
 	Ingest() (*Book, error)
+	// Discard abandons the upload. It does nothing after Ingest, so it can be
+	// deferred.
+	Discard()
 }
 
 type ingestHandle struct {
@@ -43,6 +48,11 @@ func (h *ingestHandle) Ingest() (*Book, error) {
 	}
 
 	return h.ingestFn(path)
+}
+
+func (h *ingestHandle) Discard() {
+	h.file.Close()
+	removeTemp(h.file.Name())
 }
 
 func removeTemp(path string) {
