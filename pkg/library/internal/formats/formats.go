@@ -34,6 +34,11 @@ var ErrUnknownFormat = errors.New("unrecognized file format")
 // invalid for it.
 var ErrInvalidBook = errors.New("invalid book file")
 
+// ErrNoTitle means the file is whole but has no title. A format returns it from
+// Parse only if Rewrite can add one, and ingest then titles the book after its
+// upload.
+var ErrNoTitle = errors.New("no title")
+
 // ErrUnsupported means the format does not support this operation.
 var ErrUnsupported = errors.New("format does not support this operation")
 
@@ -45,9 +50,10 @@ func IsIO(err error) bool {
 	return errors.As(err, &pe)
 }
 
-// Filing is where a book goes on disk, as Group/Name (id)/Name - Group.ext. The
-// store makes each part a safe file name and cuts a long one.
-type Filing struct{ Group, Name string }
+// Filing is where a book goes on disk, as Group/Name (id)/Name - Credit.ext, or
+// Name.ext with no Credit. The store makes each part a safe file name and cuts
+// a long one.
+type Filing struct{ Group, Name, Credit string }
 
 // Format encapsulates the operations that differ per book-file format. The
 // library calls Parse and Rewrite through this package's functions of those

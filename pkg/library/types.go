@@ -43,7 +43,10 @@ type (
 	Field       = book.Field
 )
 
-const FormatEPUB = book.FormatEPUB
+const (
+	FormatEPUB = book.FormatEPUB
+	FormatPDF  = book.FormatPDF
+)
 
 const (
 	FieldSortTitle       = book.FieldSortTitle

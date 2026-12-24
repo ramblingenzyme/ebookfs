@@ -7,7 +7,7 @@
 - `internal/` — app code: `atomicfs`, `config`, `frontend`, `fs`, `identifier`, `kosync`, `naming`, `opds`, `sliceutil`, `testing` (shared test helpers), `xmltree`
 - `pkg/epub/` — public EPUB parsing library (`README.md`), flat
 - `pkg/pdf/` — public PDF metadata library (`README.md`), flat
-- `pkg/library/` — library management (config, concurrency); `internal/` holds `book` (+ `edits`), `epub`, `formats`, `fsutil`, `index`, `store`
+- `pkg/library/` — library management (config, concurrency); `internal/` holds `book` (+ `edits`), `epub`, `formats`, `fsutil`, `index`, `pdf`, `store`
 - `docs/` — `adding-a-field.md`, `deployment.md`, `kosync.md`, `namespace.md`, `security.md`
 - `adrs/` — architecture decision records
 - `config.toml` — runtime config; `configs/config.example.toml` is the template
@@ -161,7 +161,7 @@ Run `thoth prime` before starting work.
     None grows API or behaviour to serve an ebookfs need. Ask whether a user of
     the package alone would want the change as written. If not, the rule
     belongs in the layer that consumes the package: pkg/library/internal/epub
-    for the epub format, and internal/ for the library. Importing a domain-free
+    or pkg/library/internal/pdf for a format, and internal/ for the library. Importing a domain-free
     utility such as internal/atomicfs is fine, since it carries no ebookfs
     concept into any of them.
   - **Before adding a book field or query filter:** follow

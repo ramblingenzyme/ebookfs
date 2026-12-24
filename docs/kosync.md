@@ -40,7 +40,7 @@ Status transitions are one-way: once a book is marked "read", it will not be dow
 Each book's document IDs and current progress live in a sidecar at `{library_root}/{author}/{title} ({id})/.sidecar/kosync.json`.
 
 The map from document ID to book is held in memory and rebuilt from the sidecars at every startup, at one small read per book. Persisting it would give the document IDs a second copy to drift from the sidecars. During the rebuild:
-- A book without a sidecar gets one, with the document ID computed from the epub
+- A book without a sidecar gets one, with the document ID computed from the book file
 - A book with a corrupt sidecar is skipped and logged as an error. The file is left untouched, so its progress can still be recovered by hand
 
 ## Protocol Compatibility

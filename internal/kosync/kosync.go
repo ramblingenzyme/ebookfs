@@ -338,7 +338,7 @@ func (h *handler) updateBookStatus(bookID int64, percentage float64) error {
 	_, changed, err := h.lib.Update(bookID, func(b *library.Book) *library.Edits {
 		current := b.Status()
 		// An edit that sets the same status still bumps the modified time and
-		// fires OnEdited, which rehashes the epub on every PUT.
+		// fires OnEdited, which rehashes the book file on every PUT.
 		if current == targetStatus {
 			return nil
 		}

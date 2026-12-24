@@ -61,7 +61,7 @@ func taggedBooks(t *testing.T, n int, tags ...string) []*library.Book {
 	var books []*library.Book
 
 	for i := range n * len(tags) {
-		h, err := l.CreateIngest()
+		h, err := l.CreateIngest("")
 		epubtest.Must(t, err)
 
 		_, err = h.WriteAt(epubtest.Stored(epubtest.Simple(fmt.Sprint("Book ", i), "A"), nil), 0)

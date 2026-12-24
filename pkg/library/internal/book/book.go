@@ -18,16 +18,19 @@ type Format string
 
 const (
 	FormatEPUB Format = "epub"
+	FormatPDF  Format = "pdf"
 )
 
-// Formats lists every recognized format.
-var Formats = []Format{FormatEPUB}
+// Formats lists every recognized format. In a directory holding several, the
+// first listed is the book.
+var Formats = []Format{FormatEPUB, FormatPDF}
 
 // Extension returns the file extension including the leading dot.
 func (f Format) Extension() string { return "." + string(f) }
 
 var mediaTypes = map[Format]string{
 	FormatEPUB: "application/epub+zip",
+	FormatPDF:  "application/pdf",
 }
 
 // MediaType returns the format's IANA media type, or application/octet-stream
@@ -38,17 +41,6 @@ func (f Format) MediaType() string {
 	}
 
 	return "application/octet-stream"
-}
-
-// FormatFromExtension maps a file extension (".epub") to a Format, ignoring case.
-func FormatFromExtension(ext string) (Format, bool) {
-	for _, f := range Formats {
-		if f.Extension() == strings.ToLower(ext) {
-			return f, true
-		}
-	}
-
-	return "", false
 }
 
 type Author struct {

@@ -43,7 +43,7 @@ func (epubFormat) Check(e book.Edits) []book.FieldError {
 }
 
 func (epubFormat) Filing(b *book.Bib) formats.Filing {
-	return formats.Filing{Group: book.JoinAuthors(b.Authors, book.AuthorSep), Name: b.Title}
+	return formats.FilingByAuthor(b)
 }
 
 func (epubFormat) Detect(path string) (bool, error) {
@@ -69,13 +69,19 @@ func (epubFormat) Rewrite(path string, e book.Edits) (*book.Bib, error) {
 	return Rewrite(path, e)
 }
 
+// Open takes the cover's path from the index so that it never parses the
+// package document. The 9P read path opens a reader for every fid.
 func (epubFormat) Open(path, coverPath string) (formats.Reader, error) {
-	r, err := OpenReader(path, coverPath)
+	f, err := epubfile.OpenFile(path)
 	if err != nil {
 		return nil, err
 	}
 
-	return r, nil
+	if coverPath == "" {
+		return formats.NewReader(f, nil), nil
+	}
+
+	return formats.NewReader(f, func() ([]byte, error) { return f.ReadEntry(coverPath) }), nil
 }
 
 func (epubFormat) TempPattern() string { return epubfile.SaveTempPattern }

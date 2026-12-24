@@ -205,13 +205,15 @@ Label: library
 Created: Tue, 08 Dec 2026 00:34:56 +1100
 Id: uuvc
 Title: PDF metadata editing
-Status: ToDo
+Status: Done
 Type: Task
 Priority: P1
 Parent: 6q3b
 Description: A pkg/pdf package that reads and edits a PDF's metadata. Edits are saved as an incremental update, so the original bytes survive. Covers, page count, reading position, page content and generating PDFs from scratch are out of scope.
 Label: library
 BlockedBy: vwk9
+Note: 2026-12-24 11:54 Checked against 60 real PDFs: every field reads back after a save, the original bytes survive, and pdfinfo reads the result.
+Closed: Thu, 24 Dec 2026 11:54:49 +1100
 
 Created: Tue, 08 Dec 2026 00:34:56 +1100
 Id: kd2s
@@ -220,7 +222,7 @@ Status: ToDo
 Type: Task
 Priority: P1
 Parent: 6q3b
-Description: A pkg/cbz package: list the pages in the zip archive, read and write ComicInfo.xml, and expose the first image as the cover. It writes every core field in ADR-0040. Saving leaves the pages unchanged. The library refuses a CBZ with no ComicInfo.xml, so creating one is out of scope, as are editing pages and building archives. Implements the library's format interface.
+Description: A pkg/cbz package: list the pages in the zip archive, read and write ComicInfo.xml, and expose the first image as the cover. It writes every core field in ADR-0040, and the volume. Saving leaves the pages unchanged. Creating a missing ComicInfo.xml, editing pages and building archives are out of scope. The library adapter is a separate task.
 Label: library
 BlockedBy: vwk9
 Note: 2026-12-23 20:42 pkg/cbz reports a blank title or writer as blank, and the library's CBZ adapter fills in. No title: read as "Saga #12" from the series and number, and saved only when an edit sets a different title. No writer: no authors, filed under Unknown. No title and no series and number: refused as an invalid book.
@@ -229,21 +231,27 @@ Note: 2026-12-23 20:48 Keep issue numbers as written. Reading 1A or -1 as 1 woul
 Note: 2026-12-23 22:02 The duplicate rule for comics moves here from nfh3. Each format returns an identity for a book, the index stores it in one column, and ingest compares identities in place of today's title and authors query. That query misses a second scan of an issue with a different title or credits, and refuses two issues that share both. A comic missing its series or issue number gets the same identity as an epub or PDF of that title and authors.
 Note: 2026-12-23 22:02 The comic adapter chooses its filing by series, volume and number (ADR-0041). A filing has no part that survives the cut of a long name yet, and the volume and number need one.
 Note: 2026-12-23 22:04 Every filing puts its group in the file name today, as the authors. A comic's file name leaves it out, since its name already holds the series.
+Note: 2026-12-24 11:56 The notes above on the library adapter, duplicates and filing now belong to svbu.
 
 Created: Tue, 08 Dec 2026 00:34:56 +1100
 Id: svbu
-Title: Integrate PDF and CBZ into the library
+Title: Integrate CBZ into the library
 Status: ToDo
 Type: Task
 Priority: P1
 Parent: 6q3b
-Description: Wire PDF and CBZ parsers into the library ingestion path, register them with the index reconcile, and expose them through the 9P and OPDS frontends. Validates the format interface against two real implementations.
+Description: Add a CBZ adapter to the library on top of pkg/cbz, so comics can be ingested, edited, reindexed and served. Comics are filed by series, volume and number, and two are duplicates when all three match (ADR-0041). Volume is the first field a format owns, and the 9P and OPDS frontends need a way to show it, with 9P able to edit it.
 Label: library
-BlockedBy: uuvc
 BlockedBy: kd2s
 Note: 2026-12-23 20:38 PDF author sort is one string for all the authors (ADR-0030). The library's PDF adapter splits and rebuilds it. Read: one author takes the whole string, so "Simon & Schuster" stays whole. For several, split on " & " and pair the parts in order if the counts match, else leave every sort name empty. A part equal to the author's name is no sort name. The order is trusted, since calibre writes author order. Write: join with " & " in author order, using the display name for an author without a sort name, so the counts match on the next read. Clear the property if no author has one. If the edit does not change the authors, keep the string, or saving an unchanged authors file would wipe one that did not split. Refuse a sort name containing " & " when there are several authors. Move these rules to the adapter's package doc once it exists.
 Note: 2026-12-23 20:45 A PDF with no author is allowed and filed under Unknown. One with no title is refused as an invalid book.
 Note: 2026-12-23 20:48 The frontends need a way to show and edit a comic's volume, such as a 9P field file.
+Note: 2026-12-24 11:56 pkg/cbz reports a blank title or writer as blank, and the library's CBZ adapter fills in. No title: read as "Saga #12" from the series and number, and saved only when an edit sets a different title. No writer: no authors, filed under Unknown. No title and no series and number: refused as an invalid book.
+Note: 2026-12-24 11:56 The duplicate rule for comics moves here from nfh3. Each format returns an identity for a book, the index stores it in one column, and ingest compares identities in place of today's title and authors query. That query misses a second scan of an issue with a different title or credits, and refuses two issues that share both. A comic missing its series or issue number gets the same identity as an epub or PDF of that title and authors.
+Note: 2026-12-24 11:56 The comic adapter chooses its filing by series, volume and number (ADR-0041). A filing has no part that survives the cut of a long name yet, and the volume and number need one.
+Note: 2026-12-24 11:56 Every filing puts its group in the file name today, as the authors. A comic's file name leaves it out, since its name already holds the series.
+Note: 2026-12-24 11:56 Split: the PDF half, with its notes on author sort and missing authors, is now 3xy7. The library side of kd2s moved here.
+Note: 2026-12-24 12:09 A filing can leave the credit out of the file name again, so a comic only still needs the part that survives a cut.
 
 Created: Sun, 13 Dec 2026 13:22:34 +1100
 Id: r7fm
@@ -368,6 +376,7 @@ Parent: 6q3b
 Description: Make the publication date editable in every format and move it into the core, amending ADR-0040. pkg/epub and pkg/pdf only read it today. An edit takes a year, a year and month, or a full date, and keeps that precision. A time is refused, since ComicInfo.xml cannot hold one. A date already in a file stays as written until edited. The 9P pubdate file becomes writable.
 Label: library
 BlockedBy: svbu
+BlockedBy: 3xy7
 
 Created: Wed, 23 Dec 2026 20:46:40 +1100
 Id: mt9m
@@ -378,7 +387,7 @@ Priority: P3
 Parent: 6q3b
 Description: Give PDF books a cover. Until then a PDF reports none and refuses a cover edit. First decide what the cover is, since PDF has no cover entry: the first page rendered, which probably needs a new dependency, or an image already in the file. Then decide whether it is editable.
 Label: library
-BlockedBy: svbu
+BlockedBy: 3xy7
 
 Created: Wed, 23 Dec 2026 20:48:36 +1100
 Id: szsx
@@ -391,3 +400,20 @@ Description: Two rules in the epub adapter apply to every format: a repeated aut
 Label: library
 Note: 2026-12-23 21:04 The format registry wraps every format with both rules, so an adapter gets them by being registered.
 Closed: Wed, 23 Dec 2026 21:04:40 +1100
+
+Created: Thu, 24 Dec 2026 11:56:06 +1100
+Id: 3xy7
+Title: Integrate PDF into the library
+Status: Done
+Type: Task
+Priority: P1
+Parent: 6q3b
+Description: Add a PDF adapter to the library, so PDFs can be ingested, edited, reindexed and served over 9P and OPDS. It is the first format besides epub, so it tests the format interface against a second real implementation. A PDF reports no cover and refuses a cover edit (covers are a separate task). It files books and finds duplicates by title and authors, as epub does (ADR-0041).
+Label: library
+BlockedBy: uuvc
+Note: 2026-12-24 11:56 PDF author sort is one string for all the authors (ADR-0030). The library's PDF adapter splits and rebuilds it. Read: one author takes the whole string, so "Simon & Schuster" stays whole. For several, split on " & " and pair the parts in order if the counts match, else leave every sort name empty. A part equal to the author's name is no sort name. The order is trusted, since calibre writes author order. Write: join with " & " in author order, using the display name for an author without a sort name, so the counts match on the next read. Clear the property if no author has one. If the edit does not change the authors, keep the string, or saving an unchanged authors file would wipe one that did not split. Refuse a sort name containing " & " when there are several authors. Move these rules to the adapter's package doc once it exists.
+Note: 2026-12-24 11:56 A PDF with no author is allowed and filed under Unknown. One with no title is refused as an invalid book.
+Note: 2026-12-24 11:56 Filing puts the group in the file name, so a PDF with no author would be called "Title - Unknown.pdf". Decide whether to leave Unknown out.
+Note: 2026-12-24 12:09 Decided: a PDF with no author is filed as Unknown/Title (id)/Title.pdf.
+Note: 2026-12-24 12:23 Decided: a PDF with no title takes its upload's file name, written into the file. A signed one with no title is still refused.
+Closed: Thu, 24 Dec 2026 12:23:40 +1100

@@ -16,7 +16,7 @@ import (
 )
 
 // seriesEntryName builds a book's entry name within its series. The index is
-// the string the epub carries, so it is used as written and only the first
+// the string the book file carries, so it is used as written and only the first
 // level is zero-padded. That is the level entries sort on, and the padding
 // keeps "9" ahead of "10" in a plain lexical listing.
 func seriesEntryName(b *library.Book, pad *padWidth) string {
@@ -37,7 +37,7 @@ func seriesEntryName(b *library.Book, pad *padWidth) string {
 // seriesLevel reads the first level of a series position, which is the only
 // part the padding and the pad-width decision look at. A position that is not a
 // number at all sorts as 0; book.Validate rejects those on the way in,
-// so this only covers what an epub already contained.
+// so this only covers what a file already contained.
 func seriesLevel(s string) int {
 	head, _, _ := strings.Cut(s, ".")
 	n, _ := strconv.Atoi(head)

@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"net"
 	"net/http"
 	"net/url"
@@ -24,6 +25,8 @@ import (
 
 	"github.com/ramblingenzyme/ebookfs/internal/atomicfs"
 	"github.com/ramblingenzyme/ebookfs/internal/testing/epubtest"
+	"github.com/ramblingenzyme/ebookfs/internal/testing/pdftest"
+	"github.com/ramblingenzyme/ebookfs/pkg/pdf"
 )
 
 // TestServe runs the binary as a user would: a config file, both listeners,
@@ -881,6 +884,112 @@ func TestEditsReachEveryFrontend(t *testing.T) {
 			t.Errorf("search feed lacks the author:\n%s", body)
 		}
 	})
+}
+
+// A PDF goes in through the inbox, is edited, and is served by each frontend.
+func TestPDFReachesEveryFrontend(t *testing.T) {
+	cfg, root, ninep, web := serveConfig(t)
+	p9, stop := start(t, cfg, ninep)
+
+	upload := func(m pdf.Metadata) error {
+		return p9.write("/inbox/new.pdf", string(pdftest.Bytes(t, m)), true, true)
+	}
+
+	epubtest.Must(t, upload(pdf.Metadata{Title: "Go", Authors: []string{"Ann B", "Cy D"}, AuthorSort: "B, Ann & D, Cy"}))
+	epubtest.Must(t, upload(pdf.Metadata{Title: "Alone"}))
+
+	// A PDF with no title takes the name it was copied in under.
+	epubtest.Must(t, upload(pdf.Metadata{}))
+
+	if got := p9.read("/books/new/title"); got != "new\n" {
+		t.Errorf("untitled PDF's title = %q", got)
+	}
+
+	// adrs/0041: a book is a duplicate by title and authors, whatever its format.
+	if p9.write("/inbox/new.epub", string(epubtest.Bytes(epubtest.OPF("3.0", `<dc:title>Go</dc:title><dc:creator>Ann B</dc:creator><dc:creator>Cy D</dc:creator>`), nil)), true, true) == nil {
+		t.Error("an epub of a PDF already held was accepted")
+	}
+
+	if _, err := os.Stat(filepath.Join(root, "Unknown", "Alone (2)", "Alone.pdf")); err != nil {
+		t.Error(err)
+	}
+
+	ids := documentIDs(t, filepath.Join(root, "*", "Go (1)"))
+	if code, body := kosyncDo(t, "http://"+web, "PUT", "/syncs/progress", "u",
+		`{"document":"`+ids[0]+`","percentage":0.5,"progress":"p","device":"d"}`); code != http.StatusOK {
+		t.Fatalf("PUT progress: %d %s", code, body)
+	}
+
+	want := map[string]string{
+		"title": "Go Two", "authors": "Ann B | B, Ann\nEd F | F, Ed", "series": "S", "series_index": "2.5", "language": "fr",
+		"publisher": "P", "rights": "R", "subjects": "s1\ns2", "contributors": "C", "description": "D", "tags": "t", "rating": "4",
+	}
+	for _, name := range slices.Sorted(maps.Keys(want)) {
+		if name != "title" {
+			epubtest.Must(t, p9.write("/books/Go/"+name, want[name], false, true))
+		}
+	}
+
+	for name, value := range map[string]string{"contributors": "C | edt", "series_index": "2.2.1", "authors": "A | X & Y\nB"} {
+		if p9.write("/books/Go/"+name, value, false, true) == nil {
+			t.Errorf("%s accepted %q", name, value)
+		}
+	}
+
+	epubtest.Must(t, p9.write("/books/Go/title", want["title"], false, true))
+
+	want["pubdate"], want["identifiers"] = pdftest.Pubdate, "isbn="+pdftest.ISBN
+
+	const dir, file = "/books/Go Two/", "Go Two - Ann B & Ed F.pdf"
+
+	check := func(when string) {
+		for name, value := range want {
+			if got := strings.TrimSpace(p9.read(dir + name)); got != value {
+				t.Errorf("%s: %s = %q, want %q", when, name, got, value)
+			}
+		}
+
+		if got := p9.ls(dir); !slices.Contains(got, file) || slices.ContainsFunc(got, func(n string) bool { return strings.HasPrefix(n, "cover") }) {
+			t.Errorf("%s: book directory = %q, want %q and no cover", when, got, file)
+		}
+	}
+	check("edited")
+	stop()
+
+	// start reindexes, so this reads everything back from the files.
+	p9, stop = start(t, cfg, ninep)
+	defer stop()
+
+	check("reindexed")
+
+	if code, body := kosyncDo(t, "http://"+web, "GET", "/syncs/progress/"+ids[0], "u", ""); code != http.StatusOK || !strings.Contains(body, `"percentage":0.5`) {
+		t.Errorf("progress under the ID from before the edits: %d %s", code, body)
+	}
+
+	get := func(u string) (string, string) {
+		resp, err := http.Get("http://" + web + u)
+		epubtest.Must(t, err)
+
+		defer resp.Body.Close()
+
+		body, err := io.ReadAll(resp.Body)
+		epubtest.Must(t, err)
+
+		return resp.Header.Get("Content-Type"), string(body)
+	}
+
+	_, feed := get("/opds/search?q=Go")
+
+	link := regexp.MustCompile(`<link[^>]*type="application/pdf"[^>]*>`).FindString(feed)
+	href := regexp.MustCompile(`href="([^"]*)"`).FindStringSubmatch(link)
+
+	if href == nil {
+		t.Fatalf("no PDF link in the search feed:\n%s", feed)
+	}
+
+	if typ, body := get(href[1]); typ != "application/pdf" || body != p9.read(dir+file) {
+		t.Errorf("OPDS served %d bytes as %q, want the PDF", len(body), typ)
+	}
 }
 
 // Values reach the namespace verbatim, so each listing has to turn them into

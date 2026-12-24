@@ -116,7 +116,7 @@ func newKeyedDir(reg *registry.BookRegistry, name string, keys func(*library.Boo
 }
 
 // entryNames mints every group name in every by-x view, so a key read verbatim
-// from an epub cannot reach a listing as a name no 9P client can walk to.
+// from a book file cannot reach a listing as a name no 9P client can walk to.
 func (d *keyedDir) entryNames(b *library.Book) []string {
 	keys := d.keys(b)
 	names := make([]string, len(keys))

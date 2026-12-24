@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"strings"
 
 	"github.com/ramblingenzyme/ebookfs/pkg/library/internal/book"
 )
@@ -76,13 +77,11 @@ func findFile(dir string) (name string, format book.Format, err error) {
 		return "", "", err
 	}
 
-	for _, e := range ents {
-		if e.IsDir() {
-			continue
-		}
-
-		if f, ok := book.FormatFromExtension(filepath.Ext(e.Name())); ok {
-			return e.Name(), f, nil
+	for _, format := range book.Formats {
+		for _, e := range ents {
+			if !e.IsDir() && strings.EqualFold(filepath.Ext(e.Name()), format.Extension()) {
+				return e.Name(), format, nil
+			}
 		}
 	}
 

@@ -86,44 +86,46 @@ func TestDeleteNonexistent(t *testing.T) {
 	}
 }
 
-func TestWalkNonEpubFile(t *testing.T) {
-	dir := t.TempDir()
-	s := store.New(dir)
-	bookDir := filepath.Join(dir, "Author", "Title (1)")
+func TestWalkFindsTheBookFile(t *testing.T) {
+	for name, tc := range map[string]struct {
+		files []string
+		want  string
+	}{
+		"no known format":           {[]string{"notes.txt"}, ""},
+		"beside an unknown format":  {[]string{"a.txt", "Book.pdf"}, "Book.pdf"},
+		"companion of a later kind": {[]string{"Appendix.pdf", "Book.epub"}, "Book.epub"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			root := t.TempDir()
+			dir := filepath.Join(root, "Author", "Title (1)")
+			epubtest.Must(t, os.MkdirAll(dir, 0o755))
 
-	if err := os.MkdirAll(bookDir, 0o755); err != nil {
-		t.Fatal(err)
-	}
+			for _, f := range append(tc.files, "meta.toml") {
+				epubtest.Write(t, filepath.Join(dir, f), nil)
+			}
 
-	if err := os.WriteFile(filepath.Join(bookDir, "meta.toml"), []byte("id = 1\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
+			files, err := store.New(root).Walk()
+			epubtest.Must(t, err)
 
-	if err := os.WriteFile(filepath.Join(bookDir, "notabook.pdf"), []byte("x"), 0o644); err != nil {
-		t.Fatal(err)
-	}
+			got := ""
+			if len(files) > 0 {
+				got = filepath.Base(files[0].Path)
+			}
 
-	files, err := s.Walk()
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	if len(files) != 0 {
-		t.Errorf("non-epub should not be found: %v", files)
+			if got != tc.want {
+				t.Errorf("Walk found %q, want %q", got, tc.want)
+			}
+		})
 	}
 }
 
 // A cut name keeps one more byte before ".pdf" than before ".epub", so each
 // format has its own.
 func TestPathTakenByAnyFormat(t *testing.T) {
-	defer func(old []book.Format) { book.Formats = old }(book.Formats)
-
-	book.Formats = []book.Format{book.FormatEPUB, "pdf"}
-
 	for _, onDisk := range book.Formats {
 		for _, name := range []string{"T", strings.Repeat("t", 300)} {
 			s := store.New(t.TempDir())
-			f := formats.Filing{Group: "A", Name: name}
+			f := formats.Filing{Group: "A", Name: name, Credit: "A"}
 			loc := s.Layout(f, 1, onDisk)
 
 			epubtest.Must(t, os.MkdirAll(s.AbsPath(loc.Dir()), 0o755))

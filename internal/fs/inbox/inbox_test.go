@@ -15,7 +15,7 @@ type fakeIngester struct {
 	err    error
 }
 
-func (f *fakeIngester) CreateIngest() (library.IngestHandle, error) {
+func (f *fakeIngester) CreateIngest(string) (library.IngestHandle, error) {
 	if f.err != nil {
 		return nil, f.err
 	}

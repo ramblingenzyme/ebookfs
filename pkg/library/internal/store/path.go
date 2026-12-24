@@ -31,7 +31,12 @@ func bookDir(f formats.Filing, id int64) string {
 }
 
 func bookFilename(f formats.Filing, format book.Format) string {
-	return fitName(naming.ForFAT(f.Name)+" - "+naming.ForFAT(f.Group), format.Extension())
+	name := naming.ForFAT(f.Name)
+	if f.Credit != "" {
+		name += " - " + naming.ForFAT(f.Credit)
+	}
+
+	return fitName(name, format.Extension())
 }
 
 // nameMax is Linux's NAME_MAX. A byte cap also satisfies FAT's 255 UTF-16

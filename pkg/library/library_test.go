@@ -15,8 +15,10 @@ import (
 
 	"github.com/ramblingenzyme/ebookfs/internal/testing/epubtest"
 	"github.com/ramblingenzyme/ebookfs/internal/testing/filltest"
+	"github.com/ramblingenzyme/ebookfs/internal/testing/pdftest"
 	"github.com/ramblingenzyme/ebookfs/pkg/epub"
 	"github.com/ramblingenzyme/ebookfs/pkg/library"
+	"github.com/ramblingenzyme/ebookfs/pkg/pdf"
 )
 
 func TestLifecycle(t *testing.T) {
@@ -939,7 +941,7 @@ func TestCreateIngestFailsOnAnUnwritableInbox(t *testing.T) {
 	epubtest.Must(t, os.Chmod(config(dir).InboxTemp, 0o555))
 	t.Cleanup(func() { _ = os.Chmod(config(dir).InboxTemp, 0o755) })
 
-	if _, err := l.CreateIngest(); err == nil {
+	if _, err := l.CreateIngest(""); err == nil {
 		t.Error("CreateIngest succeeded in a read-only inbox")
 	}
 }
@@ -1166,4 +1168,54 @@ func TestEditOfSidecarFieldsLeavesTheFileClosed(t *testing.T) {
 	epubtest.Write(t, filepath.Join(config(dir).Root, b.Path()), []byte("junk"))
 
 	epubtest.Must(t, errOf(l.Edit(b.ID(), library.Edits{Tags: &[]string{"x"}})))
+}
+
+func TestUntitledPDFIsNamedAfterItsUpload(t *testing.T) {
+	untitled := pdftest.Bytes(t, pdf.Metadata{Publisher: "P"})
+	// Equal in length, to keep the offsets in the cross-reference table right.
+	signed := bytes.Replace(untitled, []byte("/Type/Catalog/Pages 2 0 R"), []byte("/AcroForm<</SigFlags 3>> "), 1)
+
+	for name, tc := range map[string]struct {
+		upload string
+		data   []byte
+		want   string
+		err    error
+	}{
+		"extension dropped":     {"Go Manual.PDF", untitled, "Go Manual", nil},
+		"dot in the name":       {"Vol. 2", untitled, "Vol. 2", nil},
+		"no name":               {"", untitled, "", library.ErrInvalidBook},
+		"only an extension":     {".pdf", untitled, "", library.ErrInvalidBook},
+		"a title of its own":    {"x.pdf", pdftest.Bytes(t, pdf.Metadata{Title: "Own"}), "Own", nil},
+		"signed, so unwritable": {"x.pdf", signed, "", pdf.ErrUneditable},
+		"an epub needs its own": {"x.epub", epubtest.Bytes(epubtest.OPF("3.0", `<dc:creator>A</dc:creator>`), nil), "", library.ErrInvalidBook},
+	} {
+		t.Run(name, func(t *testing.T) {
+			dir := t.TempDir()
+			l := open(t, dir)
+
+			h, err := l.CreateIngest(tc.upload)
+			epubtest.Must(t, err)
+
+			_, err = h.WriteAt(tc.data, 0)
+			epubtest.Must(t, err)
+
+			b, err := h.Ingest()
+			if !errors.Is(err, tc.err) {
+				t.Fatalf("Ingest = %v, want %v", err, tc.err)
+			}
+
+			if err != nil {
+				return
+			}
+
+			f, err := pdf.Open(filepath.Join(config(dir).Root, b.Path()))
+			epubtest.Must(t, err)
+
+			defer f.Close()
+
+			if b.Title() != tc.want || f.Title != tc.want {
+				t.Errorf("title = %q, %q in the file, want %q", b.Title(), f.Title, tc.want)
+			}
+		})
+	}
 }

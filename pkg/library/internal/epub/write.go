@@ -3,6 +3,7 @@ package epub
 import (
 	epubfile "github.com/ramblingenzyme/ebookfs/pkg/epub"
 	"github.com/ramblingenzyme/ebookfs/pkg/library/internal/book"
+	"github.com/ramblingenzyme/ebookfs/pkg/library/internal/formats"
 )
 
 // Rewrite applies e to the epub at epubPath and returns the book's metadata
@@ -58,7 +59,7 @@ func apply(f *epubfile.Book, e book.Edits) {
 		{e.Publisher != nil, func() { f.Publisher = *e.Publisher }},
 		{e.Rights != nil, func() { f.Rights = *e.Rights }},
 		{e.Authors != nil, func() { f.Authors = authors(*e.Authors) }},
-		{e.Series != nil || e.SeriesIndex != nil, func() { f.Series = series(f.Series, e) }},
+		{e.Series != nil || e.SeriesIndex != nil, func() { f.Series = formats.EditSeries(f.Series, e) }},
 		{e.Subjects != nil, func() { f.Subjects = *e.Subjects }},
 		{e.Contributors != nil, func() { f.Contributors = contributors(*e.Contributors) }},
 	} {
@@ -84,29 +85,4 @@ func contributors(cs []book.Contributor) []epubfile.Contributor {
 	}
 
 	return out
-}
-
-// series applies a series edit to cur, the series the file records. An edit
-// may set only the name or only the index, and the other is kept from cur. It
-// returns nil, clearing the series, when the result has no name. That includes
-// an index edit on a book in no series.
-func series(cur *epubfile.Series, e book.Edits) *epubfile.Series {
-	s := epubfile.Series{}
-	if cur != nil {
-		s = *cur
-	}
-
-	if e.Series != nil {
-		s.Name = *e.Series
-	}
-
-	if e.SeriesIndex != nil {
-		s.Index = *e.SeriesIndex
-	}
-
-	if s.Name == "" {
-		return nil
-	}
-
-	return &s
 }

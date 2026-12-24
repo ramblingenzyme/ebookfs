@@ -24,7 +24,7 @@ func open(t *testing.T, dir string) *library.Library {
 }
 
 func ingest(l *library.Library, data []byte) (*library.Book, error) {
-	h, err := l.CreateIngest()
+	h, err := l.CreateIngest("")
 	if err != nil {
 		return nil, err
 	}

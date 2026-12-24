@@ -7,7 +7,7 @@ to the library, never to a file on the server's disk of the same name.
 /
 ├── books/                       ← flat listing by title
 │   └── Title (id)/
-│       ├── Title - Author.epub  ← the epub itself, read-only
+│       ├── Title - Author.epub  ← the book file itself, epub or PDF, read-only
 │       ├── title                ← read/write
 │       ├── authors              ← newline-separated, read/write
 │       ├── series               ← read/write
@@ -20,7 +20,7 @@ to the library, never to a file on the server's disk of the same name.
 │       ├── description          ← read/write
 │       ├── pubdate              ← read-only
 │       ├── identifiers          ← scheme=value per line, read-only
-│       ├── cover.jpg            ← read/write, absent when the epub declares
+│       ├── cover.jpg            ← read/write, absent when the book has
 │       │                          no cover, and named for its real extension
 │       ├── tags                 ← newline-separated, read/write
 │       ├── status               ← read/write
@@ -49,12 +49,15 @@ to the library, never to a file on the server's disk of the same name.
 └── stats                        ← read-only aggregate library statistics
 ```
 
-The epub keeps its real filename, `Title - Author.epub`, or `Title.epub` when
-the book has no author.
+The book file keeps its real filename, `Title - Author.epub`, or `Title.epub`
+when the book has no author. A PDF ends in `.pdf`, and one with no title of its
+own is titled after the name it was copied into `inbox/` under.
 
 Writing to a metadata file edits the book. Sidecar fields (`status`, `tags`,
-`rating`) update `meta.toml`; bibliographic fields rewrite the epub's package
-document. Read `help` on a mounted server for the `ctl` command reference.
+`rating`) update `meta.toml`; bibliographic fields are written into the book
+file. A PDF has no cover file, and refuses a contributor with a role, a series
+position that is not a single number, and any edit to its own metadata if it is
+signed. Read `help` on a mounted server for the `ctl` command reference.
 
 See [deployment.md](./deployment.md) for mounting, and [security.md](./security.md)
 before exposing the listener: anyone who can connect has full write access to

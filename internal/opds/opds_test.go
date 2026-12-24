@@ -100,7 +100,7 @@ func openLibrary(t *testing.T) *library.Library {
 func ingest(t *testing.T, lib *library.Library, data []byte) *library.Book {
 	t.Helper()
 
-	h, err := lib.CreateIngest()
+	h, err := lib.CreateIngest("")
 	if err == nil {
 		_, err = h.WriteAt(data, 0)
 	}

@@ -6,7 +6,9 @@ import (
 	"io"
 	"log/slog"
 	"os"
+	"path/filepath"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/ramblingenzyme/ebookfs/pkg/library/internal/book"
@@ -50,16 +52,19 @@ func removeTemp(path string) {
 	}
 }
 
-func (l *Library) CreateIngest() (IngestHandle, error) {
+// CreateIngest starts an upload. name is the file name it came with, or "" if
+// there is none. A PDF with no title of its own is titled with it, less the
+// ".pdf", and the title is written into the file.
+func (l *Library) CreateIngest(name string) (IngestHandle, error) {
 	f, err := os.CreateTemp(l.inboxTemp, "upload-*")
 	if err != nil {
 		return nil, err
 	}
 
-	return &ingestHandle{file: f, ingestFn: l.ingestPath}, nil
+	return &ingestHandle{file: f, ingestFn: func(path string) (*Book, error) { return l.ingestPath(path, name) }}, nil
 }
 
-func (l *Library) ingestPath(srcPath string) (*Book, error) {
+func (l *Library) ingestPath(srcPath, name string) (*Book, error) {
 	// Removed only once ingest returns, since a PreParse hook may hand back a
 	// file inside it.
 	hookTempDir, err := os.MkdirTemp(l.inboxTemp, "hooks-*")
@@ -81,7 +86,7 @@ func (l *Library) ingestPath(srcPath string) (*Book, error) {
 	}
 
 	// Parsed before ingestMu is taken, so bulk uploads parse in parallel.
-	f, bib, err := l.parse(processedPath)
+	f, bib, err := l.parse(processedPath, name)
 	if err != nil {
 		return nil, err
 	}
@@ -160,20 +165,45 @@ func (l *Library) nameByFormat(path string) (string, error) {
 	return named, nil
 }
 
-// parse detects path's format and reads its record. A parse failure that is
-// not I/O is wrapped in ErrInvalidBook.
-func (l *Library) parse(path string) (formats.Format, *book.Bib, error) {
+// parse detects path's format and reads its record, first titling the file from
+// name if it needs that. A failure that is not I/O is wrapped in
+// ErrInvalidBook.
+func (l *Library) parse(path, name string) (formats.Format, *book.Bib, error) {
 	f, err := l.formats.Detect(path)
 	if err != nil {
 		return nil, nil, err
 	}
 
 	bib, err := formats.Parse(f, path)
+	if errors.Is(err, formats.ErrNoTitle) {
+		bib, err = titleFromName(f, path, name)
+	}
+
 	if err != nil && !formats.IsIO(err) {
 		err = fmt.Errorf("%w: %w", formats.ErrInvalidBook, err)
 	}
 
 	return f, bib, err
+}
+
+// titleFromName writes the title into the file, since a reindex reads it from
+// there.
+func titleFromName(f formats.Format, path, name string) (*book.Bib, error) {
+	if ext := filepath.Ext(name); strings.EqualFold(ext, f.Format().Extension()) {
+		name = strings.TrimSuffix(name, ext)
+	}
+
+	title := strings.TrimSpace(name)
+	if title == "" {
+		return nil, formats.ErrNoTitle
+	}
+
+	bib, err := formats.Rewrite(f, path, &book.Book{}, book.Edits{Title: &title})
+	if err != nil {
+		return nil, fmt.Errorf("%w, and it cannot be given one: %w", formats.ErrNoTitle, err)
+	}
+
+	return bib, nil
 }
 
 func (l *Library) rejectDuplicate(bib *book.Bib, f formats.Format) error {

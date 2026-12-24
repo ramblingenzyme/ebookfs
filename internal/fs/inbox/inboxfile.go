@@ -35,7 +35,7 @@ func (i *InboxFile) Open(fid uint64, omode proto.Mode) error {
 		return errors.New("file already open")
 	}
 
-	h, err := i.lib.CreateIngest()
+	h, err := i.lib.CreateIngest(name)
 	if err != nil {
 		slog.Error("inbox: open failed", "name", name, "error", err)
 		return err

@@ -7,11 +7,11 @@ import (
 	"path/filepath"
 	"strings"
 
-	"github.com/ramblingenzyme/ebookfs/pkg/library/internal/book"
 	"github.com/ramblingenzyme/ebookfs/pkg/library/internal/epub"
 	"github.com/ramblingenzyme/ebookfs/pkg/library/internal/formats"
 	"github.com/ramblingenzyme/ebookfs/pkg/library/internal/fsutil"
 	"github.com/ramblingenzyme/ebookfs/pkg/library/internal/index"
+	"github.com/ramblingenzyme/ebookfs/pkg/library/internal/pdf"
 	"github.com/ramblingenzyme/ebookfs/pkg/library/internal/store"
 )
 
@@ -91,7 +91,7 @@ func openLocked(cfg Config, o options, lockFile *os.File) (*Library, error) {
 	lib := &Library{
 		store:     store.New(cfg.Root),
 		index:     idx,
-		formats:   formats.NewRegistry(epub.NewFormat()),
+		formats:   formats.NewRegistry(epub.NewFormat(), pdf.NewFormat()),
 		stateDir:  cfg.StateDir,
 		inboxTemp: cfg.InboxTemp,
 		lockFile:  lockFile,
@@ -166,9 +166,11 @@ func cleanInboxTemp(dir string) error {
 	}
 
 	for _, e := range entries {
-		// Releases before the upload-* prefix staged uploads as *.epub.
+		// Releases before the upload-* prefix staged uploads as *.epub. No other
+		// extension was ever staged, so one is not the library's to remove
+		// (adrs/0034).
 		upload := e.Type().IsRegular() &&
-			(strings.HasPrefix(e.Name(), "upload-") || isKnownExtension(e.Name()))
+			(strings.HasPrefix(e.Name(), "upload-") || filepath.Ext(e.Name()) == ".epub")
 		scratch := e.IsDir() && strings.HasPrefix(e.Name(), "hooks-")
 
 		if !upload && !scratch {
@@ -226,9 +228,4 @@ func checkFilesystem(root string, allowSMB bool) error {
 	}
 
 	return nil
-}
-
-func isKnownExtension(name string) bool {
-	_, ok := book.FormatFromExtension(filepath.Ext(name))
-	return ok
 }
