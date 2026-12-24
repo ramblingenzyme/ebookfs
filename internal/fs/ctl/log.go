@@ -2,6 +2,7 @@ package ctl
 
 import (
 	"fmt"
+	"strings"
 	"sync"
 	"time"
 
@@ -10,13 +11,13 @@ import (
 
 type LogEntry struct {
 	Timestamp time.Time
-	Command   string
+	Action    string // a ctl command line, an inbox ingest or a failed edit
 	Result    string
 }
 
-// CommandLog is an in-memory ring buffer of the last N command results, shared
-// across every 9P connection for the server's lifetime.
-type CommandLog struct {
+// Log is an in-memory ring buffer of the last N entries, shared across every 9P
+// connection for the server's lifetime.
+type Log struct {
 	mu      sync.Mutex
 	entries []LogEntry
 	max     int
@@ -24,20 +25,20 @@ type CommandLog struct {
 	full    bool
 }
 
-func NewCommandLog(max int) *CommandLog {
-	return &CommandLog{
+func NewLog(max int) *Log {
+	return &Log{
 		entries: make([]LogEntry, max),
 		max:     max,
 	}
 }
 
-func (l *CommandLog) Append(cmd, result string) {
+func (l *Log) Append(action, result string) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 
 	l.entries[l.next] = LogEntry{
 		Timestamp: time.Now(),
-		Command:   cmd,
+		Action:    action,
 		Result:    result,
 	}
 	l.next = (l.next + 1) % l.max
@@ -48,7 +49,7 @@ func (l *CommandLog) Append(cmd, result string) {
 }
 
 // Entries returns a copy, oldest first.
-func (l *CommandLog) Entries() []LogEntry {
+func (l *Log) Entries() []LogEntry {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 
@@ -65,19 +66,23 @@ func (l *CommandLog) Entries() []LogEntry {
 	return out
 }
 
-func NewLogFile(cmdLog *CommandLog) *vfile.Generated {
+// NewLogFile gives each entry one line. A command, a file name or an error may
+// hold a newline, which would otherwise read as a separate entry.
+func NewLogFile(log *Log) *vfile.Generated {
 	return vfile.NewGenerated("log", func() ([]byte, error) {
-		entries := cmdLog.Entries()
+		entries := log.Entries()
 		if len(entries) == 0 {
-			return []byte("(no commands yet)\n"), nil
+			return []byte("(nothing logged yet)\n"), nil
 		}
 
 		var buf []byte
+
+		oneLine := strings.NewReplacer("\n", `\n`)
 		for _, e := range entries {
 			buf = fmt.Appendf(buf, "%s  %-30s  %s\n",
 				e.Timestamp.Format("2006-01-02 15:04:05"),
-				e.Command,
-				e.Result,
+				oneLine.Replace(e.Action),
+				oneLine.Replace(e.Result),
 			)
 		}
 

@@ -2,12 +2,14 @@ package fs
 
 import (
 	"errors"
+	"fmt"
 	"log/slog"
 	"maps"
 	"os"
 	"slices"
 	"sync"
 
+	"github.com/ramblingenzyme/ebookfs/internal/fs/ctl"
 	"github.com/ramblingenzyme/ebookfs/internal/fs/vfile"
 	"github.com/ramblingenzyme/ebookfs/internal/ninep"
 	"github.com/ramblingenzyme/ebookfs/pkg/library"
@@ -23,15 +25,16 @@ type inboxDir struct {
 	vfile.Node
 
 	lib ingester
+	log *ctl.Log
 
 	mu      sync.Mutex
 	uploads map[string]*upload
 }
 
-func newInboxDir(lib ingester) *inboxDir {
+func newInboxDir(lib ingester, log *ctl.Log) *inboxDir {
 	return &inboxDir{
 		Node: vfile.Node{Path: "/inbox", Mode: vfile.CreatableDirMode},
-		lib:  lib, uploads: make(map[string]*upload),
+		lib:  lib, log: log, uploads: make(map[string]*upload),
 	}
 }
 
@@ -64,6 +67,8 @@ func (d *inboxDir) Create(name string) (ninep.File, ninep.Handle, error) {
 	staged, err := d.lib.CreateIngest(name)
 	if err != nil {
 		slog.Error("inbox: create failed", "name", name, "error", err)
+		d.logIngest(name, "error: "+err.Error())
+
 		return nil, nil, err
 	}
 
@@ -83,6 +88,10 @@ func (d *inboxDir) remove(u *upload) {
 	if d.uploads[u.Name()] == u {
 		delete(d.uploads, u.Name())
 	}
+}
+
+func (d *inboxDir) logIngest(name, result string) {
+	d.log.Append(fmt.Sprintf("ingest %q", name), result)
 }
 
 type upload struct{ vfile.Node }
@@ -109,16 +118,20 @@ func (h *uploadHandle) Close() error {
 	b, err := h.Ingest()
 	if err != nil {
 		slog.Error("inbox: ingest failed", "name", h.upload.Name(), "error", err)
+		h.inbox.logIngest(h.upload.Name(), "error: "+err.Error())
+
 		return err
 	}
 
 	slog.Info("inbox: ingested", "name", h.upload.Name(), "book_id", b.ID())
+	h.inbox.logIngest(h.upload.Name(), fmt.Sprintf("ok: added as book %d", b.ID()))
 
 	return nil
 }
 
 func (h *uploadHandle) Discard() {
 	h.inbox.remove(h.upload)
+	h.inbox.logIngest(h.upload.Name(), "error: upload abandoned before it was closed")
 	h.IngestHandle.Discard()
 	slog.Warn("inbox: upload abandoned before it was closed", "name", h.upload.Name())
 }

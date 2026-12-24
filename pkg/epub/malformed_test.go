@@ -7,6 +7,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -331,4 +332,49 @@ func open(t *testing.T, opf string, extra map[string]string) error {
 	}
 
 	return err
+}
+
+// Some epub tools deflate their directory entries, which leaves each holding
+// an empty stream two bytes long. archive/zip refuses to write those bytes.
+func TestSaveKeepsADeflatedDirectoryEntry(t *testing.T) {
+	raw := epubtest.Bytes(epubtest.Simple("Old", "A"), nil)
+	src, err := zip.NewReader(bytes.NewReader(raw), int64(len(raw)))
+	epubtest.Must(t, err)
+
+	var buf bytes.Buffer
+
+	zw := zip.NewWriter(&buf)
+	for _, f := range src.File {
+		epubtest.Must(t, zw.Copy(f))
+	}
+
+	emptyDeflate := []byte{3, 0}
+
+	// Named as a file and renamed below, since archive/zip will not write one.
+	w, err := zw.CreateRaw(&zip.FileHeader{Name: "images_", Method: zip.Deflate, CompressedSize64: uint64(len(emptyDeflate))})
+	epubtest.Must(t, err)
+
+	_, err = w.Write(emptyDeflate)
+	epubtest.Must(t, err)
+	epubtest.Must(t, zw.Close())
+
+	path := filepath.Join(t.TempDir(), "b.epub")
+	epubtest.Write(t, path, bytes.ReplaceAll(buf.Bytes(), []byte("images_"), []byte("images/")))
+
+	b, err := epub.Open(path)
+	epubtest.Must(t, err)
+
+	defer b.Close()
+
+	b.Title = "New"
+	epubtest.Must(t, b.Save())
+
+	saved, err := zip.OpenReader(path)
+	epubtest.Must(t, err)
+
+	defer saved.Close()
+
+	if !slices.ContainsFunc(saved.File, func(f *zip.File) bool { return f.Name == "images/" }) {
+		t.Error("the save dropped the directory entry")
+	}
 }

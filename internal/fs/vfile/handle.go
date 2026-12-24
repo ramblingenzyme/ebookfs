@@ -35,9 +35,8 @@ func Bytes(data []byte) ninep.Handle { return ReadOnly(nopCloser{bytes.NewReader
 // ponytail: a failed commit returns its error in Rclunk, and Linux v9fs clunks
 // from ->release, whose result the VFS discards. close(2) returns 0, so
 // `echo 7 > rating` or a PNG written over a JPEG cover exits 0 and changes
-// nothing, and only the server log says why. inbox/ commits on clunk the same
-// way. Surface failures in a per-book errors file or in log/ once a Linux
-// mount is the main client.
+// nothing. The 9P log file says why for a book or inbox/, and nothing does for
+// a rejected search query. Log those too if search is used from a mount.
 type Edit struct {
 	Content []byte // what a read returns
 	// Seed is what the first write lands on, so a client can append or edit in

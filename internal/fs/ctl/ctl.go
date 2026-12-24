@@ -8,12 +8,12 @@ const ctlReadHint = "write a command line here to run it; read log for results a
 
 // executor runs command lines against the library and logs what came of them.
 type executor struct {
-	lib    Library
-	cmdLog *CommandLog
+	lib Library
+	log *Log
 }
 
-func NewCtlFile(lib Library, cmdLog *CommandLog) *vfile.Command {
-	x := &executor{lib, cmdLog}
+func NewCtlFile(lib Library, log *Log) *vfile.Command {
+	x := &executor{lib, log}
 
 	return vfile.NewCommand("/ctl", func() string { return ctlReadHint }, func(line string) error {
 		x.execute(line)

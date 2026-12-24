@@ -403,6 +403,10 @@ func TestWireDisconnect(t *testing.T) {
 		t.Errorf("inbox lists %q after the disconnect", got)
 	}
 
+	if log := p9.read("/log"); !strings.Contains(log, "upload abandoned") {
+		t.Errorf("log lacks the abandoned upload:\n%s", log)
+	}
+
 	epubtest.Must(t, p9.write("/inbox/emma.epub", emma, true, true))
 
 	if got := p9.ls("/books"); !slices.Equal(got, []string{"Dune", "Emma"}) {

@@ -45,7 +45,7 @@ to the library, never to a file on the server's disk of the same name.
 │       └── results/             ← matching books (live, not snapshot)
 ├── inbox/                       ← write here to ingest
 ├── ctl                          ← write commands, read last result
-├── log                          ← recent command history
+├── log                          ← recent commands, ingests and failed edits
 ├── help                         ← command reference
 └── stats                        ← read-only aggregate library statistics
 ```

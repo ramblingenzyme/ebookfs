@@ -112,16 +112,9 @@ func (r ref) fieldFile(name string, fld field) *file {
 			edit.Seed = edit.Content
 		}
 
-		edit.Commit = func(data []byte) error {
-			e, err := fld.edits(strings.TrimRight(string(data), "\n"))
-			if err != nil {
-				return err
-			}
-
-			_, err = r.src.Library.Edit(r.id, e)
-
-			return err
-		}
+		edit.Commit = r.commit(name, func(data []byte) (library.Edits, error) {
+			return fld.edits(strings.TrimRight(string(data), "\n"))
+		})
 
 		return edit, nil
 	}
@@ -135,10 +128,9 @@ func (r ref) coverFile(name string) *file {
 	f.name = func(*library.Book) string { return name }
 	f.length = func(b *library.Book) int { return int(b.CoverSize()) }
 	f.open = func(_ *library.Book, mode uint8) (ninep.Handle, error) {
-		edit := &vfile.Edit{Max: maxCoverSize, Commit: func(data []byte) error {
-			_, err := r.src.Library.Edit(r.id, library.Edits{Cover: &data})
-			return err
-		}}
+		edit := &vfile.Edit{Max: maxCoverSize, Commit: r.commit(name, func(data []byte) (library.Edits, error) {
+			return library.Edits{Cover: &data}, nil
+		})}
 
 		if mode&3 == plan9.OWRITE {
 			return edit, nil
@@ -156,4 +148,21 @@ func (r ref) coverFile(name string) *file {
 	}
 
 	return f
+}
+
+// commit makes the edits parsed from what was written to the file called name.
+// It logs a failure, since a mount drops the error a close returns.
+func (r ref) commit(name string, parse func([]byte) (library.Edits, error)) func([]byte) error {
+	return func(data []byte) error {
+		edits, err := parse(data)
+		if err == nil {
+			_, err = r.src.Library.Edit(r.id, edits)
+		}
+
+		if err != nil {
+			r.src.Log.Append(fmt.Sprintf("edit book %d %s", r.id, name), "error: "+err.Error())
+		}
+
+		return err
+	}
 }

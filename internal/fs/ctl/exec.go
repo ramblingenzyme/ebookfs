@@ -25,13 +25,13 @@ func (x *executor) execute(cmd string) string {
 	name, args, err := parseCommand(cmd)
 	if err != nil {
 		r := fmt.Sprintf("error: %v", err)
-		x.cmdLog.Append(cmd, r)
+		x.log.Append(cmd, r)
 
 		return r
 	}
 
 	r := x.dispatch(name, args)
-	x.cmdLog.Append(cmd, r)
+	x.log.Append(cmd, r)
 
 	return r
 }

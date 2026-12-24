@@ -236,7 +236,7 @@ func TestExecute(t *testing.T) {
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			x := &executor{lib: &fakeLib{}, cmdLog: NewCommandLog(10)}
+			x := &executor{lib: &fakeLib{}, log: NewLog(10)}
 			got := x.execute(tc.input)
 
 			for _, w := range tc.want {

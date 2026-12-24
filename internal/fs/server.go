@@ -79,15 +79,15 @@ func New(lib Library, cfg Config) (*Server, error) {
 
 	books.Load(all)
 
-	src := &book.Source{Catalog: books, Library: lib}
+	log := ctl.NewLog(100)
+	src := &book.Source{Catalog: books, Library: lib, Log: log}
 	search := newSearchDir(src, lib, cfg.SearchTTL, cfg.SearchMaxHandles)
-	cmdLog := ctl.NewCommandLog(100)
 
 	root, err := newRootDir(
 		newBooksDir(src), newByAuthorDir(src), newByIDDir(src), newBySeriesDir(src),
 		newBySubjectsDir(src), newByTagDir(src), newByStatusDir(src), newRecentDir(src),
-		search, newInboxDir(lib), newStatsFile(lib),
-		ctl.NewCtlFile(lib, cmdLog), ctl.NewLogFile(cmdLog), ctl.NewHelpFile(),
+		search, newInboxDir(lib, log), newStatsFile(lib),
+		ctl.NewCtlFile(lib, log), ctl.NewLogFile(log), ctl.NewHelpFile(),
 	)
 	if err != nil {
 		return nil, fmt.Errorf("building root: %w", err)

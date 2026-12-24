@@ -55,6 +55,8 @@ Examples:
 Notes:
 
   • Operations continue on error; see the log file for details.
+  • The log file also records each file added through inbox/, or
+    why it was refused, and each edit to a book that failed.
 `
 )
 

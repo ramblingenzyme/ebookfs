@@ -9,6 +9,7 @@ import (
 	"9fans.net/go/plan9"
 
 	"github.com/ramblingenzyme/ebookfs/internal/fs/catalog"
+	"github.com/ramblingenzyme/ebookfs/internal/fs/ctl"
 	"github.com/ramblingenzyme/ebookfs/internal/fs/vfile"
 	"github.com/ramblingenzyme/ebookfs/internal/ninep"
 	"github.com/ramblingenzyme/ebookfs/pkg/library"
@@ -23,6 +24,7 @@ type Library interface {
 type Source struct {
 	*catalog.Catalog
 	Library Library
+	Log     *ctl.Log
 }
 
 // ref names a book. It reads the book from the catalog each time, so what holds

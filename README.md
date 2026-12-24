@@ -36,7 +36,7 @@ ls /mnt/ebookfs/search/0/results/
 # Bulk operations via the root control file
 echo "add-tag favourite author:tolkien" > /mnt/ebookfs/ctl
 cat /mnt/ebookfs/ctl               # last command's result
-cat /mnt/ebookfs/log               # timestamped history of past commands
+cat /mnt/ebookfs/log               # recent commands, ingests and failed edits
 cat /mnt/ebookfs/help              # full command reference
 
 # Unmount
@@ -49,7 +49,7 @@ sudo umount /mnt/ebookfs
 - **Metadata as files**: read/write title, authors, series, publisher, rights, subjects, contributors, tags, status, rating, cover via the filesystem
 - **Synthetic inbox**: `cp` an epub, PDF or CBZ into `inbox/`; the server parses, validates, and files it atomically on close
 - **Live search**: Plan 9 clone-style API under `search/`: allocate a handle, write a query (`title:`, `author:`, `tag:`, `series:`, `subject:`, `publisher:`, `language:`, `status:`, `id:`, combinable with `+`), read live results back
-- **Bulk operations via `ctl`**: a root control file for renaming/merging authors, tags, and series, and for tagging or setting status/rating across many books at once, without a round-trip per book. `log` keeps a timestamped history of past commands and results; `help` documents every command
+- **Bulk operations via `ctl`**: a root control file for renaming/merging authors, tags, and series, and for tagging or setting status/rating across many books at once, without a round-trip per book. `log` keeps a timestamped history of commands and `inbox/` ingests with their results, including why a file was refused, and of edits that failed; `help` documents every command
 - **OPDS catalog**: an optional read-only OPDS 1.2 / 2.0 feed at `/opds`, off by default, for ebook reader apps that browse, search and download over HTTP
 - **KOReader progress sync**: optional kosync-compatible server at `/sync/` for syncing reading progress with KOReader devices. Pre-provisioned credentials only (no registration), with reading status updated at configurable progress thresholds. See [docs/kosync.md](./docs/kosync.md)
 - **Zero runtime deps**: single static binary, clean ARM cross-compile, ~15 MB Docker image

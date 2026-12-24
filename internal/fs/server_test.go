@@ -20,7 +20,7 @@ func TestRootWalkRunsNoStatsQuery(t *testing.T) {
 	lib := &countingStats{}
 	stats := newStatsFile(lib)
 
-	root, err := newRootDir(stats, newInboxDir(nil))
+	root, err := newRootDir(stats, newInboxDir(nil, nil))
 	epubtest.Must(t, err)
 
 	lib.calls = 0
