@@ -13,175 +13,16 @@ import (
 	"9fans.net/go/plan9"
 
 	"github.com/ramblingenzyme/ebookfs/internal/testing/epubtest"
+	"github.com/ramblingenzyme/ebookfs/internal/testing/wiretest"
 )
 
 // The section numbers here are the Plan 9 manual's: walk(5), flush(5), stat(5).
 
-// rootFid is the fid dialWire attaches. Tests number their own from 1.
-const rootFid = 0
-
-// wire is a 9P connection driven one message at a time. client.Conn picks its
-// own fids and tags and waits for each reply, so it cannot pipeline.
-type wire struct {
-	t *testing.T
-	net.Conn
-}
-
-func dialWire(t *testing.T, addr string) *wire {
-	t.Helper()
-
-	conn, err := net.Dial("tcp", addr)
-	epubtest.Must(t, err)
-	t.Cleanup(func() { conn.Close() })
-
-	w := &wire{t, conn}
-	w.rpc(&plan9.Fcall{Type: plan9.Tversion, Tag: plan9.NOTAG, Msize: 32 << 10, Version: plan9.VERSION9P})
-	w.rpc(&plan9.Fcall{Type: plan9.Tattach, Fid: rootFid, Afid: plan9.NOFID, Uname: "glenda"})
-
-	return w
-}
-
-// send puts every message in one write, so the server has them all before it
-// answers any.
-func (w *wire) send(calls ...*plan9.Fcall) {
-	w.t.Helper()
-
-	var out []byte
-
-	for _, c := range calls {
-		b, err := c.Bytes()
-		epubtest.Must(w.t, err)
-
-		out = append(out, b...)
-	}
-
-	_, err := w.Write(out)
-	epubtest.Must(w.t, err)
-}
-
-func (w *wire) recv() *plan9.Fcall {
-	w.t.Helper()
-	epubtest.Must(w.t, w.SetReadDeadline(time.Now().Add(10*time.Second)))
-
-	reply, err := plan9.ReadFcall(w)
-	epubtest.Must(w.t, err)
-
-	return reply
-}
-
-// try returns the reply to call, which may be an Rerror.
-func (w *wire) try(call *plan9.Fcall) *plan9.Fcall {
-	w.t.Helper()
-	w.send(call)
-
-	reply := w.recv()
-	if reply.Tag != call.Tag || reply.Type != call.Type+1 && reply.Type != plan9.Rerror {
-		w.t.Fatalf("%v answered with %v", call, reply)
-	}
-
-	return reply
-}
-
-func (w *wire) rpc(call *plan9.Fcall) *plan9.Fcall {
-	w.t.Helper()
-
-	reply := w.try(call)
-	if reply.Type == plan9.Rerror {
-		w.t.Fatalf("%v: %s", call, reply.Ename)
-	}
-
-	return reply
-}
-
-// walk returns the qid it arrives at. An empty name clones fid.
-func (w *wire) walk(fid, newfid uint32, name string) (last plan9.Qid) {
-	w.t.Helper()
-
-	call := walkCall(fid, newfid, name)
-
-	qids := w.rpc(call).Wqid
-	if len(qids) != len(call.Wname) {
-		w.t.Fatalf("walk %q stopped after %d names", name, len(qids))
-	}
-
-	if len(qids) > 0 {
-		last = qids[len(qids)-1]
-	}
-
-	return last
-}
-
-func walkCall(fid, newfid uint32, name string) *plan9.Fcall {
-	names := strings.FieldsFunc(name, func(r rune) bool { return r == '/' })
-
-	return &plan9.Fcall{Type: plan9.Twalk, Fid: fid, Newfid: newfid, Wname: names}
-}
-
-func (w *wire) open(fid uint32, name string, mode uint8) {
-	w.t.Helper()
-	w.walk(rootFid, fid, name)
-	w.rpc(&plan9.Fcall{Type: plan9.Topen, Fid: fid, Mode: mode})
-}
-
-func (w *wire) readAll(fid uint32) string {
-	w.t.Helper()
-
-	var data []byte
-
-	for {
-		chunk := w.rpc(&plan9.Fcall{Type: plan9.Tread, Fid: fid, Offset: uint64(len(data)), Count: 16 << 10}).Data
-		if len(chunk) == 0 {
-			return string(data)
-		}
-
-		data = append(data, chunk...)
-	}
-}
-
-func (w *wire) write(fid uint32, data string) {
-	w.t.Helper()
-
-	for off := 0; off < len(data); {
-		chunk := data[off:min(off+16<<10, len(data))]
-		off += int(w.rpc(&plan9.Fcall{Type: plan9.Twrite, Fid: fid, Offset: uint64(off), Data: []byte(chunk)}).Count)
-	}
-}
-
 // upload leaves fid open on a new inbox file holding data.
-func (w *wire) upload(fid uint32, name, data string) {
-	w.t.Helper()
-	w.walk(rootFid, fid, "inbox")
-	w.rpc(&plan9.Fcall{Type: plan9.Tcreate, Fid: fid, Name: name, Perm: 0o644, Mode: plan9.OWRITE})
-	w.write(fid, data)
-}
-
-func clunkCall(fid uint32) *plan9.Fcall {
-	return &plan9.Fcall{Type: plan9.Tclunk, Fid: fid}
-}
-
-func (w *wire) stat(fid uint32) *plan9.Dir {
-	w.t.Helper()
-
-	d, err := plan9.UnmarshalDir(w.rpc(&plan9.Fcall{Type: plan9.Tstat, Fid: fid}).Stat)
-	epubtest.Must(w.t, err)
-
-	return d
-}
-
-// wstatCall changes only the fields set assigns, since stat(5) reads the
-// values Null leaves as "don't touch".
-func wstatCall(t *testing.T, fid uint32, set func(*plan9.Dir)) *plan9.Fcall {
-	t.Helper()
-
-	var d plan9.Dir
-
-	d.Null()
-	set(&d)
-
-	b, err := d.Bytes()
-	epubtest.Must(t, err)
-
-	return &plan9.Fcall{Type: plan9.Twstat, Fid: fid, Stat: b}
+func upload(w *wiretest.Conn, fid uint32, name, data string) {
+	w.Walk(wiretest.RootFid, fid, "inbox")
+	w.RPC(&plan9.Fcall{Type: plan9.Tcreate, Fid: fid, Name: name, Perm: 0o644, Mode: plan9.OWRITE})
+	w.WriteAll(fid, data)
 }
 
 // serveBooks serves a library of the given package documents, numbered from
@@ -214,14 +55,14 @@ func TestWireDotDot(t *testing.T) {
 	epubtest.Must(t, p9.write(handle+"/ctl", "title:Dune", false, true))
 
 	t.Run("from a listing", func(t *testing.T) {
-		w := dialWire(t, addr)
+		w := wiretest.Dial(t, addr)
 		// walk(5): ".." in the root is the root.
-		root := w.walk(rootFid, 1, "books/..")
-		if again := w.walk(rootFid, 2, ".."); again != root {
+		root := w.Walk(wiretest.RootFid, 1, "books/..")
+		if again := w.Walk(wiretest.RootFid, 2, ".."); again != root {
 			t.Errorf(".. from the root reached %v, want %v", again, root)
 		}
 
-		if got, want := w.walk(rootFid, 3, "by-tag/t1/.."), w.walk(rootFid, 4, "by-tag"); got != want {
+		if got, want := w.Walk(wiretest.RootFid, 3, "by-tag/t1/.."), w.Walk(wiretest.RootFid, 4, "by-tag"); got != want {
 			t.Errorf(".. from by-tag/t1 reached %v, want %v", got, want)
 		}
 	})
@@ -229,7 +70,7 @@ func TestWireDotDot(t *testing.T) {
 	t.Run("from a book", func(t *testing.T) {
 		t.Skip("go9p gives a book one parent, the listing it was last added to; unskip with the 9P server rewrite (ptah t5nv)")
 
-		w := dialWire(t, addr)
+		w := wiretest.Dial(t, addr)
 		listings := []string{
 			"/books", "/by-author/Frank Herbert", "/by-series/Saga", "/by-tag/t1", "/by-subjects/s1",
 			"/by-status/unread", "/by-id", "/recent", handle + "/results",
@@ -238,23 +79,23 @@ func TestWireDotDot(t *testing.T) {
 		// Every fid is walked before any goes back up, so the book is held
 		// through all its listings at once.
 		for i, dir := range listings {
-			w.walk(rootFid, uint32(i+1), dir+"/"+p9.ls(dir)[0])
+			w.Walk(wiretest.RootFid, uint32(i+1), dir+"/"+p9.ls(dir)[0])
 		}
 
 		for i, dir := range listings {
 			book := uint32(i + 1)
-			want, up := w.walk(rootFid, 100+book, dir), 200+book
+			want, up := w.Walk(wiretest.RootFid, 100+book, dir), 200+book
 
-			if got := w.walk(book, up, ".."); got.Path != want.Path {
-				t.Errorf(".. from the book in %s reached %q", dir, w.stat(up).Name)
+			if got := w.Walk(book, up, ".."); got.Path != want.Path {
+				t.Errorf(".. from the book in %s reached %q", dir, w.Stat(up).Name)
 			}
 
-			if got := w.walk(rootFid, 300+book, dir+"/"+p9.ls(dir)[0]+"/.."); got.Path != want.Path {
+			if got := w.Walk(wiretest.RootFid, 300+book, dir+"/"+p9.ls(dir)[0]+"/.."); got.Path != want.Path {
 				t.Errorf(".. within one walk through %s reached %v, want %v", dir, got, want)
 			}
 
-			parent := w.walk(rootFid, 400+book, dir+"/..")
-			if got := w.walk(up, 500+book, ".."); got.Path != parent.Path {
+			parent := w.Walk(wiretest.RootFid, 400+book, dir+"/..")
+			if got := w.Walk(up, 500+book, ".."); got.Path != parent.Path {
 				t.Errorf("../.. from the book in %s reached %v, want %v", dir, got, parent)
 			}
 		}
@@ -284,17 +125,17 @@ func TestWireFidsOutliveTheirPath(t *testing.T) {
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			p9, addr, _ := serveBooks(t, epubtest.Simple("Dune", "Frank Herbert"))
-			w := dialWire(t, addr)
+			w := wiretest.Dial(t, addr)
 
 			const book = "/by-author/Frank Herbert/Dune"
 
 			epub := p9.read(book + "/Dune - Frank Herbert.epub")
-			before := w.walk(rootFid, dirFid, book)
+			before := w.Walk(wiretest.RootFid, dirFid, book)
 
-			w.open(epubFid, book+"/Dune - Frank Herbert.epub", plan9.OREAD)
-			w.open(titleFid, book+"/title", plan9.OREAD)
-			w.open(authorsFid, book+"/authors", plan9.OREAD)
-			w.open(publisherFid, book+"/publisher", plan9.OWRITE|plan9.OTRUNC)
+			w.Open(epubFid, book+"/Dune - Frank Herbert.epub", plan9.OREAD)
+			w.Open(titleFid, book+"/title", plan9.OREAD)
+			w.Open(authorsFid, book+"/authors", plan9.OREAD)
+			w.Open(publisherFid, book+"/publisher", plan9.OWRITE|plan9.OTRUNC)
 
 			epubtest.Must(t, p9.write(c.file, c.edit, false, true))
 
@@ -302,16 +143,16 @@ func TestWireFidsOutliveTheirPath(t *testing.T) {
 				t.Fatalf("books after delete: %q", books)
 			}
 
-			if w.readAll(epubFid) != epub {
+			if w.ReadAll(epubFid) != epub {
 				t.Error("open epub changed under its reader")
 			}
 
-			if title, authors := w.readAll(titleFid), w.readAll(authorsFid); title != "Dune\n" || authors != "Frank Herbert\n" {
+			if title, authors := w.ReadAll(titleFid), w.ReadAll(authorsFid); title != "Dune\n" || authors != "Frank Herbert\n" {
 				t.Errorf("open fields read %q and %q, want the values at open", title, authors)
 			}
 
-			w.write(publisherFid, "Chilton")
-			commit := w.try(clunkCall(publisherFid))
+			w.WriteAll(publisherFid, "Chilton")
+			commit := w.Try(wiretest.ClunkCall(publisherFid))
 
 			if c.path == "" {
 				if commit.Type != plan9.Rerror {
@@ -325,13 +166,13 @@ func TestWireFidsOutliveTheirPath(t *testing.T) {
 				t.Errorf("publisher %q after a commit answered %v", got, commit)
 			}
 
-			if d := w.stat(dirFid); d.Name != filepath.Base(c.path) || d.Qid.Path != before.Path {
+			if d := w.Stat(dirFid); d.Name != filepath.Base(c.path) || d.Qid.Path != before.Path {
 				t.Errorf("held directory is now %v, want the same qid named %q", d, filepath.Base(c.path))
 			}
 
-			w.walk(dirFid, walkedFid, "title")
+			w.Walk(dirFid, walkedFid, "title")
 
-			if got := w.stat(walkedFid).Name; got != "title" {
+			if got := w.Stat(walkedFid).Name; got != "title" {
 				t.Errorf("title walked from the held directory is named %q", got)
 			}
 		})
@@ -342,7 +183,7 @@ func TestWireFidsOutliveTheirPath(t *testing.T) {
 // the Rclunk.
 func TestWireFidReusedBehindItsClunk(t *testing.T) {
 	p9, addr, _ := serveBooks(t, epubtest.Simple("Dune", "Frank Herbert"))
-	w := dialWire(t, addr)
+	w := wiretest.Dial(t, addr)
 
 	const (
 		fid       = 1
@@ -351,23 +192,23 @@ func TestWireFidReusedBehindItsClunk(t *testing.T) {
 
 	// The first clunk commits an edit, so it is still working when the walk
 	// arrives.
-	w.open(fid, publisher, plan9.OWRITE|plan9.OTRUNC)
-	w.write(fid, "Chilton")
+	w.Open(fid, publisher, plan9.OWRITE|plan9.OTRUNC)
+	w.WriteAll(fid, "Chilton")
 
 	for i := range 200 {
 		name := []string{"books", "inbox"}[i%2]
 
-		clunk, walk := clunkCall(fid), walkCall(rootFid, fid, name)
+		clunk, walk := wiretest.ClunkCall(fid), wiretest.WalkCall(wiretest.RootFid, fid, name)
 		clunk.Tag, walk.Tag = 1, 2
-		w.send(clunk, walk)
+		w.Send(clunk, walk)
 
 		for range 2 {
-			if reply := w.recv(); reply.Type == plan9.Rerror {
+			if reply := w.Recv(); reply.Type == plan9.Rerror {
 				t.Fatalf("round %d: %v", i, reply)
 			}
 		}
 
-		if got := w.stat(fid).Name; got != name {
+		if got := w.Stat(fid).Name; got != name {
 			t.Fatalf("round %d: reused fid is on %q, want %q", i, got, name)
 		}
 	}
@@ -388,20 +229,20 @@ func TestWireWstat(t *testing.T) {
 	t.Run("refused", func(t *testing.T) {
 		t.Skip("go9p stores any wstat in the node; unskip with the 9P server rewrite (ptah t5nv)")
 
-		w := dialWire(t, addr)
+		w := wiretest.Dial(t, addr)
 		refuse := func(name, change string, set func(*plan9.Dir)) {
-			w.walk(rootFid, fid, name)
-			before := w.stat(fid)
+			w.Walk(wiretest.RootFid, fid, name)
+			before := w.Stat(fid)
 
-			if w.try(wstatCall(t, fid, set)).Type != plan9.Rerror {
+			if w.Try(wiretest.WstatCall(t, fid, set)).Type != plan9.Rerror {
 				t.Errorf("%s of /%s accepted", change, name)
 			}
 
-			if after := w.stat(fid); after.Name != before.Name || after.Mode != before.Mode || after.Length != before.Length {
+			if after := w.Stat(fid); after.Name != before.Name || after.Mode != before.Mode || after.Length != before.Length {
 				t.Errorf("%s of /%s left %v, was %v", change, name, after, before)
 			}
 
-			w.rpc(clunkCall(fid))
+			w.RPC(wiretest.ClunkCall(fid))
 		}
 
 		for _, name := range []string{
@@ -426,7 +267,7 @@ func TestWireWstat(t *testing.T) {
 	// Linux v9fs turns O_TRUNC into a Twstat of length 0 that sets the mtime
 	// too, so refusing either one breaks `echo x > publisher` on a mount.
 	t.Run("truncation", func(t *testing.T) {
-		w := dialWire(t, addr)
+		w := wiretest.Dial(t, addr)
 		truncate := func(d *plan9.Dir) { d.Length, d.Mtime = 0, uint32(time.Now().Unix()) }
 
 		for _, f := range []struct{ name, value string }{
@@ -434,10 +275,10 @@ func TestWireWstat(t *testing.T) {
 			{"ctl", "add-tag t2 1"},
 			{"search/" + p9.clone() + "/ctl", "title:Dune"},
 		} {
-			w.open(fid, f.name, plan9.OWRITE)
-			w.rpc(wstatCall(t, fid, truncate))
-			w.write(fid, f.value+"\n")
-			w.rpc(clunkCall(fid))
+			w.Open(fid, f.name, plan9.OWRITE)
+			w.RPC(wiretest.WstatCall(t, fid, truncate))
+			w.WriteAll(fid, f.value+"\n")
+			w.RPC(wiretest.ClunkCall(fid))
 		}
 
 		if got := p9.read("/books/Dune/publisher"); got != "Ace\n" {
@@ -452,12 +293,12 @@ func TestWireWstat(t *testing.T) {
 	// stat(5) lets a server read a wstat that changes nothing as a sync, which
 	// is what fsync(2) sends on Linux v9fs.
 	t.Run("sync", func(t *testing.T) {
-		w := dialWire(t, addr)
+		w := wiretest.Dial(t, addr)
 
 		for _, name := range []string{"books/Dune", "books/Dune/publisher", "books/Dune/id"} {
-			w.walk(rootFid, fid, name)
-			w.rpc(wstatCall(t, fid, func(*plan9.Dir) {}))
-			w.rpc(clunkCall(fid))
+			w.Walk(wiretest.RootFid, fid, name)
+			w.RPC(wiretest.WstatCall(t, fid, func(*plan9.Dir) {}))
+			w.RPC(wiretest.ClunkCall(fid))
 		}
 	})
 }
@@ -475,7 +316,7 @@ func TestWireFlush(t *testing.T) {
 
 	// flush(5) has the server answer even when nothing is waiting on oldtag.
 	t.Run("nothing in flight", func(t *testing.T) {
-		dialWire(t, addr).rpc(flush)
+		wiretest.Dial(t, addr).RPC(flush)
 	})
 
 	// flush(5) frees oldtag once the Rflush arrives, so a later reply to it
@@ -484,18 +325,18 @@ func TestWireFlush(t *testing.T) {
 	t.Run("in flight", func(t *testing.T) {
 		t.Skip("go9p answers a Tflush at once and still sends the flushed reply; unskip with the 9P server rewrite (ptah t5nv)")
 
-		w := dialWire(t, addr)
+		w := wiretest.Dial(t, addr)
 		// Ingest syncs to disk, so its clunk is still running when the flush
 		// arrives.
-		w.upload(fid, "dune.epub", string(epubtest.Bytes(epubtest.Simple("Dune", "Frank Herbert"), nil)))
+		upload(w, fid, "dune.epub", string(epubtest.Bytes(epubtest.Simple("Dune", "Frank Herbert"), nil)))
 
-		clunk := clunkCall(fid)
+		clunk := wiretest.ClunkCall(fid)
 		clunk.Tag = oldtag
-		w.send(clunk, flush)
+		w.Send(clunk, flush)
 
-		reply := w.recv()
+		reply := w.Recv()
 		if reply.Tag == oldtag {
-			reply = w.recv()
+			reply = w.Recv()
 		}
 
 		if reply.Type != plan9.Rflush || reply.Tag != flushtag {
@@ -508,7 +349,7 @@ func TestWireFlush(t *testing.T) {
 			t.Fatalf("after the Rflush got %v, %v", stray, err)
 		}
 
-		w.rpc(&plan9.Fcall{Type: plan9.Tstat, Tag: oldtag, Fid: rootFid})
+		w.RPC(&plan9.Fcall{Type: plan9.Tstat, Tag: oldtag, Fid: wiretest.RootFid})
 	})
 }
 
@@ -516,7 +357,7 @@ func TestWireDisconnect(t *testing.T) {
 	t.Skip("go9p closes no fid when a connection drops; unskip with the 9P server rewrite (ptah t5nv)")
 
 	p9, addr, root := serveBooks(t, epubtest.Simple("Dune", "Frank Herbert"))
-	w := dialWire(t, addr)
+	w := wiretest.Dial(t, addr)
 
 	staged := func() int {
 		files, err := filepath.Glob(filepath.Join(root, ".inbox-tmp", "*"))
@@ -528,8 +369,8 @@ func TestWireDisconnect(t *testing.T) {
 
 	emma := string(epubtest.Bytes(epubtest.Simple("Emma", "Jane Austen"), nil))
 
-	w.open(1, "books/Dune/Dune - Frank Herbert.epub", plan9.OREAD)
-	w.upload(2, "emma.epub", emma[:len(emma)/2])
+	w.Open(1, "books/Dune/Dune - Frank Herbert.epub", plan9.OREAD)
+	upload(w, 2, "emma.epub", emma[:len(emma)/2])
 
 	if staged() != 1 || held() != 1 {
 		t.Fatalf("before the disconnect: %d staged uploads and %d open books, want 1 and 1", staged(), held())
