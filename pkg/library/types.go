@@ -46,6 +46,7 @@ type (
 const (
 	FormatEPUB = book.FormatEPUB
 	FormatPDF  = book.FormatPDF
+	FormatCBZ  = book.FormatCBZ
 )
 
 const (
@@ -55,6 +56,7 @@ const (
 	FieldContributors    = book.FieldContributors
 	FieldContributorRole = book.FieldContributorRole
 	FieldCover           = book.FieldCover
+	FieldVolume          = book.FieldVolume
 )
 
 // Reader is an open book file. It shows the book as it was when opened.

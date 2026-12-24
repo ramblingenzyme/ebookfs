@@ -132,6 +132,21 @@ var fields = map[string]field{
 	},
 }
 
+// volumeField is apart from fields since only a comic has a volume.
+var volumeField = field{
+	get: func(b *library.Book) string {
+		return strings.Join(b.Fields()[string(library.FieldVolume)], "\n")
+	},
+	edits: func(s string) (library.Edits, error) {
+		var volume []string
+		if s != "" {
+			volume = []string{s}
+		}
+
+		return library.Edits{Fields: &map[string][]string{string(library.FieldVolume): volume}}, nil
+	},
+}
+
 func joinLines[T any](xs []T, format func(T) string) string {
 	lines := make([]string, len(xs))
 	for i, x := range xs {

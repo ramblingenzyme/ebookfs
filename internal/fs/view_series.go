@@ -15,34 +15,40 @@ import (
 	"github.com/ramblingenzyme/ebookfs/pkg/library"
 )
 
-// seriesEntryName builds a book's entry name within its series. The index is
-// the string the book file carries, so it is used as written and only the first
-// level is zero-padded. That is the level entries sort on, and the padding
-// keeps "9" ahead of "10" in a plain lexical listing.
+// seriesEntryName builds a book's entry name within its series, such as
+// "07 - Title", or "v02 007 - Title" for a comic with a volume. The volume keeps
+// issue 1 of a relaunched series apart from the first issue 1.
+//
+// The position is used as the book file writes it, with only its first level
+// zero-padded. That is the level entries sort on, and the padding keeps "9"
+// ahead of "10" in a plain lexical listing.
 func seriesEntryName(b *library.Book, pad *padWidth) string {
-	s := b.SeriesIndex()
-
-	if pad.padded() {
-		head, rest, _ := strings.Cut(s, ".")
-		s = pad.format(int64(seriesLevel(head)))
-
-		if rest != "" {
-			s += "." + rest
-		}
+	pos := b.SeriesIndex()
+	if level, rest, ok := seriesLevel(pos); ok && pad.padded() {
+		pos = pad.format(level) + rest
 	}
 
-	return fmt.Sprintf("%s - %s", s, naming.PathSafe(b.Title()))
+	if v := b.Fields()[string(library.FieldVolume)]; len(v) > 0 {
+		pos = strings.TrimSpace(fmt.Sprintf("v%02s %s", v[0], pos))
+	}
+
+	title := naming.PathSafe(b.Title())
+	if pos == "" {
+		return title
+	}
+
+	return naming.PathSafe(pos) + " - " + title
 }
 
-// seriesLevel reads the first level of a series position, which is the only
-// part the padding and the pad-width decision look at. A position that is not a
-// number at all sorts as 0; book.Validate rejects those on the way in,
-// so this only covers what a file already contained.
-func seriesLevel(s string) int {
-	head, _, _ := strings.Cut(s, ".")
-	n, _ := strconv.Atoi(head)
+// seriesLevel splits a series position into its first level and the rest, as
+// "2.1" into 2 and ".1", or "1A" into 1 and "A". ok is false for one that does
+// not start with a number, such as a comic's "Annual 1", or whose number is too
+// long to pad.
+func seriesLevel(s string) (level int64, rest string, ok bool) {
+	rest = strings.TrimLeft(s, "0123456789")
+	level, err := strconv.ParseInt(s[:len(s)-len(rest)], 10, 32)
 
-	return n
+	return level, rest, err == nil
 }
 
 // seriesBookListDir lists one series' books as namedBookDir entries. Entry
@@ -99,20 +105,15 @@ func (s *seriesBookListDir) Remove(dir *book.BookDir) {
 // repad recomputes the width from the members still present, so a series that
 // loses its highest-numbered volume narrows again.
 func (s *seriesBookListDir) repad() {
-	var maxIdx int
+	var maxIdx int64
 
 	for _, n := range s.children {
-		b := n.Book()
-		if !b.HasSeries() {
-			continue
-		}
-
-		if level := seriesLevel(b.SeriesIndex()); level > maxIdx {
-			maxIdx = level
+		if level, _, ok := seriesLevel(n.Book().SeriesIndex()); ok {
+			maxIdx = max(maxIdx, level)
 		}
 	}
 
-	s.pad.set(int64(maxIdx))
+	s.pad.set(maxIdx)
 }
 
 func newBySeriesDir(reg *registry.BookRegistry) *keyedDir {

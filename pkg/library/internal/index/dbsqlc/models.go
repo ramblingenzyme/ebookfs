@@ -18,6 +18,7 @@ type Book struct {
 	Publisher    string
 	FilePath     string
 	Format       string
+	Identity     string
 	Status       string
 	Rating       float64
 	DateAdded    string

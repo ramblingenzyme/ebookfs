@@ -116,7 +116,7 @@ func NewBookDir(f *fs.FS, lib ContentReader, edit func(int64, library.Edits) (*l
 	// Editable fields route through the edit callback so the change is validated,
 	// persisted, and bracketed by view remove/add (rehoming if the grouping or
 	// name changed). get reads the live book; set constructs Edits for the field.
-	for name, fld := range fields {
+	addField := func(name string, fld field) {
 		get := func() string { return fld.get(d.Book()) }
 		set := func(s string) error {
 			edits, err := fld.edits(s)
@@ -129,6 +129,14 @@ func NewBookDir(f *fs.FS, lib ContentReader, edit func(int64, library.Edits) (*l
 			return err
 		}
 		d.addFile(newFieldFile(newStat(f, name, 0o644), get, set))
+	}
+
+	for name, fld := range fields {
+		addField(name, fld)
+	}
+
+	if book.Format() == library.FormatCBZ {
+		addField(string(library.FieldVolume), volumeField)
 	}
 
 	d.addFile(newFieldFile(newStat(f, "pubdate", 0o444), func() string { return d.Book().Pubdate() }, nil))

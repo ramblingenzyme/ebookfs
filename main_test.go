@@ -24,6 +24,7 @@ import (
 	"9fans.net/go/plan9"
 
 	"github.com/ramblingenzyme/ebookfs/internal/atomicfs"
+	"github.com/ramblingenzyme/ebookfs/internal/testing/cbztest"
 	"github.com/ramblingenzyme/ebookfs/internal/testing/epubtest"
 	"github.com/ramblingenzyme/ebookfs/internal/testing/pdftest"
 	"github.com/ramblingenzyme/ebookfs/pkg/pdf"
@@ -949,8 +950,8 @@ func TestPDFReachesEveryFrontend(t *testing.T) {
 			}
 		}
 
-		if got := p9.ls(dir); !slices.Contains(got, file) || slices.ContainsFunc(got, func(n string) bool { return strings.HasPrefix(n, "cover") }) {
-			t.Errorf("%s: book directory = %q, want %q and no cover", when, got, file)
+		if got := p9.ls(dir); !slices.Contains(got, file) || slices.ContainsFunc(got, func(n string) bool { return strings.HasPrefix(n, "cover") || n == "volume" }) {
+			t.Errorf("%s: book directory = %q, want %q and no cover or volume", when, got, file)
 		}
 	}
 	check("edited")
@@ -966,19 +967,7 @@ func TestPDFReachesEveryFrontend(t *testing.T) {
 		t.Errorf("progress under the ID from before the edits: %d %s", code, body)
 	}
 
-	get := func(u string) (string, string) {
-		resp, err := http.Get("http://" + web + u)
-		epubtest.Must(t, err)
-
-		defer resp.Body.Close()
-
-		body, err := io.ReadAll(resp.Body)
-		epubtest.Must(t, err)
-
-		return resp.Header.Get("Content-Type"), string(body)
-	}
-
-	_, feed := get("/opds/search?q=Go")
+	_, feed := httpGet(t, "http://"+web+"/opds/search?q=Go")
 
 	link := regexp.MustCompile(`<link[^>]*type="application/pdf"[^>]*>`).FindString(feed)
 	href := regexp.MustCompile(`href="([^"]*)"`).FindStringSubmatch(link)
@@ -987,9 +976,127 @@ func TestPDFReachesEveryFrontend(t *testing.T) {
 		t.Fatalf("no PDF link in the search feed:\n%s", feed)
 	}
 
-	if typ, body := get(href[1]); typ != "application/pdf" || body != p9.read(dir+file) {
+	if typ, body := httpGet(t, "http://"+web+href[1]); typ != "application/pdf" || body != p9.read(dir+file) {
 		t.Errorf("OPDS served %d bytes as %q, want the PDF", len(body), typ)
 	}
+}
+
+// A comic goes in through the inbox, is edited, and is served by each frontend.
+func TestCBZReachesEveryFrontend(t *testing.T) {
+	cfg, root, ninep, web := serveConfig(t)
+	p9, stop := start(t, cfg, ninep)
+
+	upload := func(name, info string) error {
+		return p9.write("/inbox/"+name, string(cbztest.Bytes(t, info)), true, true)
+	}
+
+	const issue = "<Series>Saga</Series><Number>%s</Number><Volume>%s</Volume><Writer>%s</Writer>"
+
+	epubtest.Must(t, upload("a.cbz", fmt.Sprintf(issue, "1", "2", "Ann B")))
+	epubtest.Must(t, upload("b.cbz", fmt.Sprintf(issue, "1", "1", "Ann B")))
+	epubtest.Must(t, upload("Chew v01.cbz", ""))
+
+	if upload("c.cbz", "<Title>Rescan</Title>"+fmt.Sprintf(issue, "01", "2", "Cy D")) == nil {
+		t.Error("a second scan of an issue already held was accepted")
+	}
+
+	if got, want := p9.ls("/by-series/Saga"), []string{"v01 1 - Saga #1", "v02 1 - Saga #1"}; !slices.Equal(got, want) {
+		t.Errorf("by-series = %q, want %q", got, want)
+	}
+
+	if got := p9.read("/books/Chew v01/title"); got != "Chew v01\n" {
+		t.Errorf("untagged comic's title = %q", got)
+	}
+
+	want := map[string]string{
+		"title": "The Will", "authors": "Ed F\nGi H", "series": "Saga", "volume": "2", "series_index": "10A", "language": "fr",
+		"publisher": "P", "subjects": "s1\ns2", "description": "D", "tags": "t", "rating": "4",
+	}
+	for _, name := range slices.Sorted(maps.Keys(want)) {
+		if name != "title" && name != "series_index" {
+			epubtest.Must(t, p9.write("/books/Saga #1/"+name, want[name], false, true))
+		}
+	}
+
+	// The volume moves the book on disk, and can be cleared and set again.
+	for _, step := range [][2]string{{"\n", "Saga #001"}, {"3", "Saga v03 #001"}, {"2", "Saga v02 #001"}} {
+		epubtest.Must(t, p9.write("/books/Saga #1/volume", step[0], false, true))
+
+		if _, err := os.Stat(filepath.Join(root, "Saga", step[1]+" (1)", step[1]+".cbz")); err != nil {
+			t.Errorf("volume %q: %v", step[0], err)
+		}
+	}
+
+	// A title taken from the issue number changes with it.
+	epubtest.Must(t, p9.write("/books/Saga #1/series_index", want["series_index"], false, true))
+	epubtest.Must(t, p9.write("/books/Saga #10A/title", want["title"], false, true))
+
+	for name, value := range map[string]string{"authors": "B, Ann", "rights": "R", "cover.jpg": "x", "volume": "two"} {
+		if p9.write("/books/The Will/"+name, value, false, true) == nil {
+			t.Errorf("%s accepted %q", name, value)
+		}
+	}
+
+	const dir, file = "/books/The Will/", "Saga v02 #010A.cbz"
+
+	check := func(when string) {
+		for name, value := range want {
+			if got := strings.TrimSpace(p9.read(dir + name)); got != value {
+				t.Errorf("%s: %s = %q, want %q", when, name, got, value)
+			}
+		}
+
+		if got := p9.read(dir + "cover.jpg"); got != cbztest.Page {
+			t.Errorf("%s: cover = %q", when, got)
+		}
+
+		if _, err := os.Stat(filepath.Join(root, "Saga", "Saga v02 #010A (1)", file)); err != nil {
+			t.Errorf("%s: %v", when, err)
+		}
+
+		if got, want := p9.ls("/by-series/Saga"), []string{"v01 01 - Saga #1", "v02 10A - The Will"}; !slices.Equal(got, want) {
+			t.Errorf("%s: by-series = %q, want %q", when, got, want)
+		}
+	}
+	check("edited")
+	stop()
+
+	// start reindexes, so this reads everything back from the files.
+	p9, stop = start(t, cfg, ninep)
+	defer stop()
+
+	check("reindexed")
+
+	if upload("d.cbz", fmt.Sprintf(issue, "10A", "2", "")) == nil {
+		t.Error("a duplicate of a reindexed comic was accepted")
+	}
+
+	_, feed := httpGet(t, "http://"+web+"/opds/search?q=Will")
+
+	link := regexp.MustCompile(`<link[^>]*type="application/vnd.comicbook\+zip"[^>]*>`).FindString(feed)
+	href := regexp.MustCompile(`href="([^"]*)"`).FindStringSubmatch(link)
+
+	if href == nil {
+		t.Fatalf("no CBZ link in the search feed:\n%s", feed)
+	}
+
+	if typ, body := httpGet(t, "http://"+web+href[1]); typ != "application/vnd.comicbook+zip" || body != p9.read(dir+file) {
+		t.Errorf("OPDS served %d bytes as %q, want the CBZ", len(body), typ)
+	}
+}
+
+func httpGet(t *testing.T, u string) (contentType, body string) {
+	t.Helper()
+
+	resp, err := http.Get(u)
+	epubtest.Must(t, err)
+
+	defer resp.Body.Close()
+
+	data, err := io.ReadAll(resp.Body)
+	epubtest.Must(t, err)
+
+	return resp.Header.Get("Content-Type"), string(data)
 }
 
 // Values reach the namespace verbatim, so each listing has to turn them into

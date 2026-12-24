@@ -1,9 +1,12 @@
 package formats
 
 import (
+	"encoding/json"
 	"io"
 	"regexp"
+	"slices"
 
+	"github.com/ramblingenzyme/ebookfs/internal/sliceutil"
 	"github.com/ramblingenzyme/ebookfs/pkg/library/internal/book"
 )
 
@@ -16,6 +19,23 @@ func FilingByAuthor(b *book.Bib) Filing {
 	}
 
 	return f
+}
+
+// IdentityByAuthor makes two books duplicates if they share a title and set of
+// authors. Order is ignored, so a book credited "A & B" by one source and
+// "B & A" by another is one book.
+func IdentityByAuthor(b *book.Bib) string {
+	names := sliceutil.Map(b.Authors, func(a book.Author) string { return a.Name })
+	slices.Sort(names)
+
+	return Identity(append([]string{b.Title}, names...)...)
+}
+
+// Identity joins parts so that different parts never give the same string.
+func Identity(parts ...string) string {
+	data, _ := json.Marshal(parts) // a string slice cannot fail
+
+	return string(data)
 }
 
 // FixPosition sets the position of s to 1 if valid does not match it. s may be

@@ -8,7 +8,7 @@
 - `pkg/cbz/` — public CBZ parsing library (`README.md`), flat
 - `pkg/epub/` — public EPUB parsing library (`README.md`), flat
 - `pkg/pdf/` — public PDF metadata library (`README.md`), flat
-- `pkg/library/` — library management (config, concurrency); `internal/` holds `book` (+ `edits`), `epub`, `formats`, `fsutil`, `index`, `pdf`, `store`
+- `pkg/library/` — library management (config, concurrency); `internal/` holds `book` (+ `edits`), `cbz`, `epub`, `formats`, `fsutil`, `index`, `pdf`, `store`
 - `docs/` — `adding-a-field.md`, `deployment.md`, `kosync.md`, `namespace.md`, `security.md`
 - `adrs/` — architecture decision records
 - `config.toml` — runtime config; `configs/config.example.toml` is the template

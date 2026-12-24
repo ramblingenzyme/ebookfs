@@ -27,7 +27,7 @@ func (s *Store) Layout(f formats.Filing, id int64, format book.Format) book.File
 func groupDir(f formats.Filing) string { return fitName(naming.ForFAT(f.Group), "") }
 
 func bookDir(f formats.Filing, id int64) string {
-	return fitName(naming.ForFAT(f.Name), fmt.Sprintf(" (%d)", id))
+	return fitName(naming.ForFAT(f.Name), fmt.Sprintf("%s (%d)", tail(f), id))
 }
 
 func bookFilename(f formats.Filing, format book.Format) string {
@@ -36,7 +36,15 @@ func bookFilename(f formats.Filing, format book.Format) string {
 		name += " - " + naming.ForFAT(f.Credit)
 	}
 
-	return fitName(name, format.Extension())
+	return fitName(name, tail(f)+format.Extension())
+}
+
+func tail(f formats.Filing) string {
+	if f.Tail == "" {
+		return ""
+	}
+
+	return " " + naming.ForFAT(f.Tail)
 }
 
 // nameMax is Linux's NAME_MAX. A byte cap also satisfies FAT's 255 UTF-16

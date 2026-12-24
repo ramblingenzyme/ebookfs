@@ -46,6 +46,8 @@ func (epubFormat) Filing(b *book.Bib) formats.Filing {
 	return formats.FilingByAuthor(b)
 }
 
+func (epubFormat) Identity(b *book.Bib) string { return formats.IdentityByAuthor(b) }
+
 func (epubFormat) Detect(path string) (bool, error) {
 	f, err := epubfile.OpenFile(path)
 	switch {

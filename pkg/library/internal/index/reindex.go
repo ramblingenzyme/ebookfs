@@ -26,12 +26,12 @@ func (idx *Index) NeedsReindex() (bool, error) {
 	return count > 0, nil
 }
 
-// BookPath keeps the two together rather than letting Rebuild take a book
-// slice plus a lookup table, so indexing a book without its drift bookkeeping
-// is not representable. book.PathInfo says what a zero value costs.
+// BookPath is what Rebuild indexes of one book: the arguments of Op.Put.
+// book.PathInfo says what a zero Info costs.
 type BookPath struct {
-	Book *book.Book
-	Info book.PathInfo
+	Book     *book.Book
+	Identity string
+	Info     book.PathInfo
 }
 
 func (idx *Index) rebuildTx(books []BookPath, skipped map[string]book.PathInfo, maxID int64) error {
@@ -46,7 +46,7 @@ func (idx *Index) rebuildTx(books []BookPath, skipped map[string]book.PathInfo, 
 		}
 
 		for _, bt := range books {
-			if err := idx.insertBook(q, bt.Book, bt.Info); err != nil {
+			if err := idx.insertBook(q, bt.Book, bt.Identity, bt.Info); err != nil {
 				return err
 			}
 		}

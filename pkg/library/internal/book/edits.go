@@ -123,9 +123,12 @@ func set[T any](field, value *T) {
 	}
 }
 
-// Field names a field only some formats write (ADR-0040). A format's own fields
-// have no constant here.
+// Field names a field only some formats write (ADR-0040).
 type Field string
+
+// FieldVolume is a comic's volume, a format's own field. It is found in
+// Bib.Fields, where the ones below have a struct field each.
+const FieldVolume Field = "volume"
 
 const (
 	FieldSortTitle       Field = "sort_title"
@@ -396,6 +399,7 @@ func (e Edits) validateFields() string {
 		switch Field(name) {
 		case FieldSortTitle, FieldRights, FieldAuthorSort, FieldContributors, FieldContributorRole, FieldCover:
 			return fmt.Sprintf("%q is not a format's own field", name)
+		case FieldVolume:
 		}
 	}
 

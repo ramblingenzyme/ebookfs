@@ -11,53 +11,6 @@ import (
 	"strings"
 )
 
-const bookExists = `-- name: BookExists :one
-
-
-SELECT EXISTS (
-    SELECT 1 FROM books b
-    WHERE b.title = ?1
-      AND (SELECT COUNT(*) FROM book_authors WHERE book_id = b.id)
-          = CAST(?2 AS INTEGER)
-      AND NOT EXISTS (
-          SELECT 1 FROM book_authors ba
-          WHERE ba.book_id = b.id AND ba.name NOT IN (/*SLICE:names*/?))
-)
-`
-
-type BookExistsParams struct {
-	Title       string
-	AuthorCount int64
-	Names       []string
-}
-
-// Duplicate detection
-// BookExists is the ingest duplicate rule: this exact title, and this exact set
-// of author names. The book must have author_count authors and none outside the
-// slice, which together force the two sets to be equal. Order and repetition
-// never enter, so the same book credited "A & B" by one source and "B & A" by
-// another is one book. An empty slice expands to IN (NULL), never true, leaving
-// "has no authors". COUNT(*) on book_authors is the book's distinct author
-// count, since book_authors is UNIQUE on (book_id, name).
-func (q *Queries) BookExists(ctx context.Context, arg BookExistsParams) (bool, error) {
-	query := bookExists
-	var queryParams []interface{}
-	queryParams = append(queryParams, arg.Title)
-	queryParams = append(queryParams, arg.AuthorCount)
-	if len(arg.Names) > 0 {
-		for _, v := range arg.Names {
-			queryParams = append(queryParams, v)
-		}
-		query = strings.Replace(query, "/*SLICE:names*/?", strings.Repeat(",?", len(arg.Names))[1:], 1)
-	} else {
-		query = strings.Replace(query, "/*SLICE:names*/?", "NULL", 1)
-	}
-	row := q.db.QueryRowContext(ctx, query, queryParams...)
-	var exists bool
-	err := row.Scan(&exists)
-	return exists, err
-}
-
 const countPendingOps = `-- name: CountPendingOps :one
 SELECT COUNT(*) FROM pending_ops
 `
@@ -421,21 +374,34 @@ func (q *Queries) GetStats(ctx context.Context, tagsField string) (GetStatsRow, 
 	return i, err
 }
 
+const identityExists = `-- name: IdentityExists :one
+
+SELECT EXISTS (SELECT 1 FROM books WHERE identity = ?)
+`
+
+// Duplicate detection
+func (q *Queries) IdentityExists(ctx context.Context, identity string) (bool, error) {
+	row := q.db.QueryRowContext(ctx, identityExists, identity)
+	var exists bool
+	err := row.Scan(&exists)
+	return exists, err
+}
+
 const insertBook = `-- name: InsertBook :exec
 
 
 INSERT INTO books (
     id, title, sort_title, pubdate, description, language, publisher,
-    file_path, format, status, rating,
+    file_path, format, identity, status, rating,
     date_added, date_modified, series_id, series_index,
     file_size, file_mtime, meta_mtime, meta_size
 ) VALUES (
     ?1, ?2, ?3, ?4,
     ?5, ?6, ?7,
-    ?8, ?9, ?10, ?11,
-    ?12, ?13,
-    (SELECT id FROM series WHERE name = ?14), ?15,
-    ?16, ?17, ?18, ?19
+    ?8, ?9, ?10, ?11, ?12,
+    ?13, ?14,
+    (SELECT id FROM series WHERE name = ?15), ?16,
+    ?17, ?18, ?19, ?20
 )
 `
 
@@ -449,6 +415,7 @@ type InsertBookParams struct {
 	Publisher    string
 	FilePath     string
 	Format       string
+	Identity     string
 	Status       string
 	Rating       float64
 	DateAdded    string
@@ -477,6 +444,7 @@ func (q *Queries) InsertBook(ctx context.Context, arg InsertBookParams) error {
 		arg.Publisher,
 		arg.FilePath,
 		arg.Format,
+		arg.Identity,
 		arg.Status,
 		arg.Rating,
 		arg.DateAdded,
@@ -767,22 +735,22 @@ func (q *Queries) SetBookIDSequence(ctx context.Context, id int64) error {
 const upsertBook = `-- name: UpsertBook :exec
 INSERT INTO books (
     id, title, sort_title, pubdate, description, language, publisher,
-    file_path, format, status, rating,
+    file_path, format, identity, status, rating,
     date_added, date_modified, series_id, series_index,
     file_size, file_mtime, meta_mtime, meta_size
 ) VALUES (
     ?1, ?2, ?3, ?4,
     ?5, ?6, ?7,
-    ?8, ?9, ?10, ?11,
-    ?12, ?13,
-    (SELECT id FROM series WHERE name = ?14), ?15,
-    ?16, ?17, ?18, ?19
+    ?8, ?9, ?10, ?11, ?12,
+    ?13, ?14,
+    (SELECT id FROM series WHERE name = ?15), ?16,
+    ?17, ?18, ?19, ?20
 )
 ON CONFLICT(id) DO UPDATE SET
     title=excluded.title, sort_title=excluded.sort_title, pubdate=excluded.pubdate,
     description=excluded.description, language=excluded.language,
     publisher=excluded.publisher,
-    file_path=excluded.file_path, format=excluded.format,
+    file_path=excluded.file_path, format=excluded.format, identity=excluded.identity,
     status=excluded.status, rating=excluded.rating,
     date_added=excluded.date_added, date_modified=excluded.date_modified,
     series_id=excluded.series_id, series_index=excluded.series_index,
@@ -800,6 +768,7 @@ type UpsertBookParams struct {
 	Publisher    string
 	FilePath     string
 	Format       string
+	Identity     string
 	Status       string
 	Rating       float64
 	DateAdded    string
@@ -823,6 +792,7 @@ func (q *Queries) UpsertBook(ctx context.Context, arg UpsertBookParams) error {
 		arg.Publisher,
 		arg.FilePath,
 		arg.Format,
+		arg.Identity,
 		arg.Status,
 		arg.Rating,
 		arg.DateAdded,

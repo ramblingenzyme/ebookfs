@@ -8,13 +8,13 @@
 -- name: InsertBook :exec
 INSERT INTO books (
     id, title, sort_title, pubdate, description, language, publisher,
-    file_path, format, status, rating,
+    file_path, format, identity, status, rating,
     date_added, date_modified, series_id, series_index,
     file_size, file_mtime, meta_mtime, meta_size
 ) VALUES (
     sqlc.arg(id), sqlc.arg(title), sqlc.narg(sort_title), sqlc.narg(pubdate),
     sqlc.arg(description), sqlc.arg(language), sqlc.arg(publisher),
-    sqlc.arg(file_path), sqlc.arg(format), sqlc.arg(status), sqlc.arg(rating),
+    sqlc.arg(file_path), sqlc.arg(format), sqlc.arg(identity), sqlc.arg(status), sqlc.arg(rating),
     sqlc.arg(date_added), sqlc.arg(date_modified),
     (SELECT id FROM series WHERE name = sqlc.narg(series_name)), sqlc.narg(series_index),
     sqlc.arg(file_size), sqlc.arg(file_mtime), sqlc.arg(meta_mtime), sqlc.arg(meta_size)
@@ -23,13 +23,13 @@ INSERT INTO books (
 -- name: UpsertBook :exec
 INSERT INTO books (
     id, title, sort_title, pubdate, description, language, publisher,
-    file_path, format, status, rating,
+    file_path, format, identity, status, rating,
     date_added, date_modified, series_id, series_index,
     file_size, file_mtime, meta_mtime, meta_size
 ) VALUES (
     sqlc.arg(id), sqlc.arg(title), sqlc.narg(sort_title), sqlc.narg(pubdate),
     sqlc.arg(description), sqlc.arg(language), sqlc.arg(publisher),
-    sqlc.arg(file_path), sqlc.arg(format), sqlc.arg(status), sqlc.arg(rating),
+    sqlc.arg(file_path), sqlc.arg(format), sqlc.arg(identity), sqlc.arg(status), sqlc.arg(rating),
     sqlc.arg(date_added), sqlc.arg(date_modified),
     (SELECT id FROM series WHERE name = sqlc.narg(series_name)), sqlc.narg(series_index),
     sqlc.arg(file_size), sqlc.arg(file_mtime), sqlc.arg(meta_mtime), sqlc.arg(meta_size)
@@ -38,7 +38,7 @@ ON CONFLICT(id) DO UPDATE SET
     title=excluded.title, sort_title=excluded.sort_title, pubdate=excluded.pubdate,
     description=excluded.description, language=excluded.language,
     publisher=excluded.publisher,
-    file_path=excluded.file_path, format=excluded.format,
+    file_path=excluded.file_path, format=excluded.format, identity=excluded.identity,
     status=excluded.status, rating=excluded.rating,
     date_added=excluded.date_added, date_modified=excluded.date_modified,
     series_id=excluded.series_id, series_index=excluded.series_index,
@@ -116,24 +116,8 @@ ORDER BY book_id, name, position;
 
 -- Duplicate detection
 
--- BookExists is the ingest duplicate rule: this exact title, and this exact set
--- of author names. The book must have author_count authors and none outside the
--- slice, which together force the two sets to be equal. Order and repetition
--- never enter, so the same book credited "A & B" by one source and "B & A" by
--- another is one book. An empty slice expands to IN (NULL), never true, leaving
--- "has no authors". COUNT(*) on book_authors is the book's distinct author
--- count, since book_authors is UNIQUE on (book_id, name).
-
--- name: BookExists :one
-SELECT EXISTS (
-    SELECT 1 FROM books b
-    WHERE b.title = sqlc.arg(title)
-      AND (SELECT COUNT(*) FROM book_authors WHERE book_id = b.id)
-          = CAST(sqlc.arg(author_count) AS INTEGER)
-      AND NOT EXISTS (
-          SELECT 1 FROM book_authors ba
-          WHERE ba.book_id = b.id AND ba.name NOT IN (sqlc.slice('names')))
-);
+-- name: IdentityExists :one
+SELECT EXISTS (SELECT 1 FROM books WHERE identity = ?);
 
 -- Stats operations
 

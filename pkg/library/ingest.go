@@ -7,7 +7,6 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
-	"slices"
 	"strings"
 	"time"
 
@@ -53,8 +52,9 @@ func removeTemp(path string) {
 }
 
 // CreateIngest starts an upload. name is the file name it came with, or "" if
-// there is none. A PDF with no title of its own is titled with it, less the
-// ".pdf", and the title is written into the file.
+// there is none. A PDF with no title of its own, or a CBZ with no title and no
+// series and number, is titled with it, less the extension, and the title is
+// written into the file.
 func (l *Library) CreateIngest(name string) (IngestHandle, error) {
 	f, err := os.CreateTemp(l.inboxTemp, "upload-*")
 	if err != nil {
@@ -128,7 +128,7 @@ func (l *Library) ingestPath(srcPath, name string) (*Book, error) {
 	}
 	loc := l.store.Layout(f.Filing(bib), id, f.Format())
 
-	b, err := l.place(processedPath, bib, loc, meta)
+	b, err := l.place(processedPath, bib, f.Identity(bib), loc, meta)
 	if err != nil {
 		return nil, err
 	}
@@ -207,7 +207,7 @@ func titleFromName(f formats.Format, path, name string) (*book.Bib, error) {
 }
 
 func (l *Library) rejectDuplicate(bib *book.Bib, f formats.Format) error {
-	dupe, err := l.index.Exists(bib.Title, authorNames(bib.Authors))
+	dupe, err := l.index.Exists(f.Identity(bib))
 	if err != nil {
 		return err
 	}
@@ -238,7 +238,7 @@ func (l *Library) allocateID() (int64, error) {
 
 // place moves the book file to loc and indexes it, removing what it placed if the
 // index write fails.
-func (l *Library) place(processedPath string, bib *book.Bib, loc book.File, meta book.Meta) (*Book, error) {
+func (l *Library) place(processedPath string, bib *book.Bib, identity string, loc book.File, meta book.Meta) (*Book, error) {
 	op, err := l.index.MarkPending()
 	if err != nil {
 		return nil, err
@@ -251,7 +251,7 @@ func (l *Library) place(processedPath string, bib *book.Bib, loc book.File, meta
 		}
 
 		b := bookFromBib(*bib, meta, loc, mt)
-		if err := op.Put(b, mt); err != nil {
+		if err := op.Put(b, identity, mt); err != nil {
 			return nil, err
 		}
 
@@ -279,18 +279,4 @@ func syncFile(path string) error {
 	defer f.Close()
 
 	return f.Sync()
-}
-
-// authorNames must not filter: the set Index.Exists compares has to be the set
-// written, or the same book ingests twice. Empty names are rejected before
-// this anyway.
-func authorNames(authors []book.Author) []string {
-	names := make([]string, len(authors))
-	for i, a := range authors {
-		names[i] = a.Name
-	}
-
-	slices.Sort(names)
-
-	return slices.Compact(names)
 }

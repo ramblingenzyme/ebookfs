@@ -10,7 +10,9 @@ the order the data flows. Subjects (multi-valued) and publisher
 A value only one format holds, such as a comic's volume, needs no change to the
 library or the index. The format names it in `OptionalFields`, fills it in `Bib.Fields`
 in `Parse`, and applies it from `Edits.Fields` in `Rewrite`. The name may not be
-one the index already uses (`bookFields` in `fields.go`).
+one the index already uses (`bookFields` in `fields.go`). To make it a 9P file,
+give it a `field` like `volumeField` (`internal/fs/book/fields.go`), and add it in
+`NewBookDir` for that format alone.
 
 ## A book metadata field
 
@@ -69,8 +71,8 @@ the row is missing.
    Keep frontend rules out of it: a value a view cannot list is the view's to
    skip, not the library's to refuse. A value only some formats cannot hold is
    refused in those formats' `Check`.
-8. **The translation layers** (`pkg/library/internal/epub` and
-   `pkg/library/internal/pdf`): in each format that holds the field, read it in
+8. **The translation layers** (`pkg/library/internal/cbz`,
+   `pkg/library/internal/epub` and `pkg/library/internal/pdf`): in each format that holds the field, read it in
    `read` (`parse.go`), and set it in `write` (`write.go`). Add a multi-valued
    field to `dropRepeats` (`pkg/library/internal/formats/formats.go`), so a
    file that repeats a value cannot break the index.

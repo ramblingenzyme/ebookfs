@@ -10,6 +10,9 @@ CREATE TABLE books
     publisher     TEXT    NOT NULL DEFAULT '',
     file_path     TEXT    NOT NULL UNIQUE,
     format        TEXT    NOT NULL,
+    -- What makes two books duplicates, in the form the book's format gives it.
+    -- Not UNIQUE: only ingest refuses a duplicate, so an edit can make one.
+    identity      TEXT    NOT NULL,
     status        TEXT    NOT NULL DEFAULT 'unread',
     rating        REAL    NOT NULL DEFAULT 0, -- validated as 0–5 float (e.g. 4.75) in edits.Validate; rounded to 2dp on write
     date_added    TEXT    NOT NULL,
@@ -118,6 +121,7 @@ CREATE TABLE pending_ops
     op_id TEXT PRIMARY KEY
 );
 
+CREATE INDEX idx_books_identity ON books (identity);
 CREATE INDEX idx_books_status ON books (status);
 CREATE INDEX idx_books_pubdate ON books (pubdate);
 CREATE INDEX idx_books_date_added ON books (date_added);

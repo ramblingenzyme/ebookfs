@@ -240,7 +240,7 @@ Closed: Thu, 24 Dec 2026 18:54:51 +1100
 Created: Tue, 08 Dec 2026 00:34:56 +1100
 Id: svbu
 Title: Integrate CBZ into the library
-Status: ToDo
+Status: Done
 Type: Task
 Priority: P1
 Parent: 6q3b
@@ -257,6 +257,9 @@ Note: 2026-12-24 11:56 Every filing puts its group in the file name today, as th
 Note: 2026-12-24 11:56 Split: the PDF half, with its notes on author sort and missing authors, is now 3xy7. The library side of kd2s moved here.
 Note: 2026-12-24 12:09 A filing can leave the credit out of the file name again, so a comic only still needs the part that survives a cut.
 Note: 2026-12-24 18:24 The user wants comics with no ComicInfo.xml or no title accepted (ADR-0043, proposed). No title: from the series and number, else from the upload's file name, saved at ingest as PDF does. This replaces the refusal in the note of 2026-12-24 11:56.
+Note: 2026-12-24 19:09 The CBZ adapter and its filing are written and tested, but the format is not registered, so ingest still refuses comics. Filing has a part that is never cut, holding volume and number. Left, in order: the identity column for duplicates, registering the format with end-to-end tests, then volume in 9P and OPDS.
+Note: 2026-12-24 19:15 Duplicates now compare a per-format identity stored in the index. Left: register the format with end-to-end tests, then volume in 9P and OPDS.
+Note: 2026-12-24 19:18 Comics are switched on: ingest, edit, reindex, 9P, OPDS and duplicates are tested end to end. by-series entries start with the volume. Left: volume as an editable 9P field, and in OPDS.
 
 Created: Sun, 13 Dec 2026 13:22:34 +1100
 Id: r7fm

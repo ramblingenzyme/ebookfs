@@ -2,7 +2,6 @@ package index
 
 import (
 	"github.com/ramblingenzyme/ebookfs/pkg/library/internal/book"
-	"github.com/ramblingenzyme/ebookfs/pkg/library/internal/index/dbsqlc"
 )
 
 func (idx *Index) Search(q Query) ([]*book.Book, error) {
@@ -42,13 +41,7 @@ func orderClause(o Order) string {
 	}
 }
 
-// Exists is the ingest duplicate rule: the same title and the same set of
-// author display names. BookExists in queries.sql does the set comparison,
-// which requires names to be distinct.
-func (idx *Index) Exists(title string, names []string) (bool, error) {
-	return idx.queries.BookExists(idx.ctx, dbsqlc.BookExistsParams{
-		Title:       title,
-		AuthorCount: int64(len(names)),
-		Names:       names,
-	})
+// Exists reports whether a book with this formats.Format.Identity is held.
+func (idx *Index) Exists(identity string) (bool, error) {
+	return idx.queries.IdentityExists(idx.ctx, identity)
 }

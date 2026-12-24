@@ -1087,6 +1087,29 @@ func TestIngestDuplicateRule(t *testing.T) {
 	}
 }
 
+// The identity a duplicate is found by follows an edit, survives one of the
+// sidecar alone, and is rebuilt by a reindex.
+func TestDuplicateRuleAfterEditAndReindex(t *testing.T) {
+	l := open(t, t.TempDir())
+	id := mustIngest(t, l, epubtest.Simple("Old", "A")).ID()
+
+	for _, e := range []library.Edits{{Title: new("New")}, {Tags: &[]string{"x"}}} {
+		_, err := l.Edit(id, e)
+		epubtest.Must(t, err)
+	}
+
+	check := func(stage string) {
+		if _, err := ingest(l, epubtest.Bytes(epubtest.Simple("New", "A"), nil)); !errors.Is(err, library.ErrDuplicate) {
+			t.Errorf("%s: second New: %v", stage, err)
+		}
+	}
+
+	check("edited")
+	epubtest.Must(t, l.Reindex())
+	check("reindexed")
+	mustIngest(t, l, epubtest.Simple("Old", "A"))
+}
+
 // Unescaped, "%" and "_" are LIKE wildcards and "\" is the ESCAPE character,
 // so each would match more books than its title holds.
 func TestTitleSearchIsLiteral(t *testing.T) {

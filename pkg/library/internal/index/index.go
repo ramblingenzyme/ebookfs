@@ -30,7 +30,7 @@ type Index struct {
 	ctx     context.Context
 }
 
-const schemaVersion = 17
+const schemaVersion = 18
 
 // Driver names the database/sql driver the index opens. Tests swap in one
 // that fails chosen statements.

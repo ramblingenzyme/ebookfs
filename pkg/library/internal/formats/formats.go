@@ -47,10 +47,11 @@ func IsIO(err error) bool {
 	return errors.As(err, &pe)
 }
 
-// Filing is where a book goes on disk, as Group/Name (id)/Name - Credit.ext, or
-// Name.ext with no Credit. The store makes each part a safe file name and cuts
-// a long one.
-type Filing struct{ Group, Name, Credit string }
+// Filing is where a book goes on disk, as
+// Group/Name Tail (id)/Name - Credit Tail.ext. Credit and Tail may be "". The
+// store makes each part a safe file name and cuts a long one, but never Tail,
+// which the format keeps well under a file name's length.
+type Filing struct{ Group, Name, Credit, Tail string }
 
 // Format encapsulates the operations that differ per book-file format. The
 // library calls Parse and Rewrite through this package's functions of those
@@ -69,6 +70,11 @@ type Format interface {
 
 	// Filing returns where a book of this format goes on disk.
 	Filing(b *book.Bib) Filing
+
+	// Identity returns a string equal for two books, of any formats, that are
+	// duplicates. The index stores it, so a change to its form needs a
+	// schemaVersion bump.
+	Identity(b *book.Bib) string
 
 	// Detect reports whether path is a file of this format. Implementations
 	// read only enough of the file to distinguish it from other formats. A

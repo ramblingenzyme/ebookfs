@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/ramblingenzyme/ebookfs/pkg/library/internal/cbz"
 	"github.com/ramblingenzyme/ebookfs/pkg/library/internal/epub"
 	"github.com/ramblingenzyme/ebookfs/pkg/library/internal/formats"
 	"github.com/ramblingenzyme/ebookfs/pkg/library/internal/fsutil"
@@ -91,7 +92,7 @@ func openLocked(cfg Config, o options, lockFile *os.File) (*Library, error) {
 	lib := &Library{
 		store:     store.New(cfg.Root),
 		index:     idx,
-		formats:   formats.NewRegistry(epub.NewFormat(), pdf.NewFormat()),
+		formats:   formats.NewRegistry(epub.NewFormat(), pdf.NewFormat(), cbz.NewFormat()),
 		stateDir:  cfg.StateDir,
 		inboxTemp: cfg.InboxTemp,
 		lockFile:  lockFile,

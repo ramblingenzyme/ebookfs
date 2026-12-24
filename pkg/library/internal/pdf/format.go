@@ -55,6 +55,8 @@ func (pdfFormat) Filing(b *book.Bib) formats.Filing {
 	return formats.FilingByAuthor(b)
 }
 
+func (pdfFormat) Identity(b *book.Bib) string { return formats.IdentityByAuthor(b) }
+
 // Detect looks only for the header, since pkg/pdf reports a broken PDF and a
 // file of another format alike. Like pkg/pdf, it takes one anywhere in the first
 // KiB.

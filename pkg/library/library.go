@@ -209,7 +209,7 @@ func (l *Library) Update(id int64, fn func(*Book) *Edits) (b *Book, changed bool
 	}
 
 	updated := bookFromBib(*bib, meta, location, mt)
-	if err := op.Put(updated, mt); err != nil {
+	if err := op.Put(updated, impl.Identity(bib), mt); err != nil {
 		return nil, false, err
 	}
 

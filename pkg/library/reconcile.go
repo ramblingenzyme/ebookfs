@@ -234,7 +234,7 @@ func scanEntry(files *store.Store, s *scanState, known map[string]book.PathInfo,
 
 	b := book.NewBook(*bib, *meta, e)
 	b.Size = pi.Size
-	s.add(index.BookPath{Book: b, Info: pi})
+	s.add(index.BookPath{Book: b, Identity: f.Identity(bib), Info: pi})
 }
 
 func moveToCanonical(files *store.Store, reg *formats.Registry, indexed []index.BookPath) {

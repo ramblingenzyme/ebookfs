@@ -7,11 +7,12 @@ to the library, never to a file on the server's disk of the same name.
 /
 ├── books/                       ← flat listing by title
 │   └── Title (id)/
-│       ├── Title - Author.epub  ← the book file itself, epub or PDF, read-only
+│       ├── Title - Author.epub  ← the book file itself, epub, PDF or CBZ, read-only
 │       ├── title                ← read/write
 │       ├── authors              ← newline-separated, read/write
 │       ├── series               ← read/write
 │       ├── series_index         ← read/write
+│       ├── volume               ← read/write, CBZ only
 │       ├── language             ← read/write
 │       ├── publisher            ← read/write
 │       ├── rights               ← read/write
@@ -53,11 +54,19 @@ The book file keeps its real filename, `Title - Author.epub`, or `Title.epub`
 when the book has no author. A PDF ends in `.pdf`, and one with no title of its
 own is titled after the name it was copied into `inbox/` under.
 
+A CBZ with a series and an issue number is named by those and its volume, as in
+`Saga v02 #003.cbz`, and its entry in `by-series/` starts with the volume and
+number. With no title, it is titled `Saga #3`. A CBZ with no series or no number
+is named as an epub is, and titled as a PDF is.
+
 Writing to a metadata file edits the book. Sidecar fields (`status`, `tags`,
 `rating`) update `meta.toml`; bibliographic fields are written into the book
 file. A PDF has no cover file, and refuses a contributor with a role, a series
 position that is not a single number, and any edit to its own metadata if it is
-signed. Read `help` on a mounted server for the `ctl` command reference.
+signed. A CBZ keeps its metadata in `ComicInfo.xml`, which is added if missing.
+It refuses a new cover, a sort title, rights, contributors, an author's sort
+name, a volume that is not a whole number, and a comma in an author or subject.
+Read `help` on a mounted server for the `ctl` command reference.
 
 See [deployment.md](./deployment.md) for mounting, and [security.md](./security.md)
 before exposing the listener: anyone who can connect has full write access to

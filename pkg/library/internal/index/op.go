@@ -53,9 +53,10 @@ func (o *Op) Cancel() {
 	}
 }
 
-// Put records mt as the file state drift detection compares against.
-func (o *Op) Put(b *book.Book, mt book.PathInfo) error {
-	return o.finish(func(q *dbsqlc.Queries) error { return o.idx.putBook(q, b, mt) })
+// Put records identity for Exists to find, and mt as the file state drift
+// detection compares against.
+func (o *Op) Put(b *book.Book, identity string, mt book.PathInfo) error {
+	return o.finish(func(q *dbsqlc.Queries) error { return o.idx.putBook(q, b, identity, mt) })
 }
 
 func (o *Op) Delete(bookID int64) error {

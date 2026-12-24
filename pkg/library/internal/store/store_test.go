@@ -137,3 +137,13 @@ func TestPathTakenByAnyFormat(t *testing.T) {
 		}
 	}
 }
+
+func TestLongNameIsCutBeforeTheTail(t *testing.T) {
+	f := formats.Filing{Group: "S", Name: strings.Repeat("s", 300), Tail: "v02 #1/2"}
+	loc := store.New(t.TempDir()).Layout(f, 7, book.FormatCBZ)
+
+	dir, file := filepath.Base(loc.Dir()), loc.Filename()
+	if len(dir) != 255 || !strings.HasSuffix(dir, "s v02 #1-2 (7)") || len(file) != 255 || !strings.HasSuffix(file, "s v02 #1-2.cbz") {
+		t.Errorf("got %q and %q", dir, file)
+	}
+}
