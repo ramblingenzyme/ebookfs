@@ -1,5 +1,5 @@
 ---
-status: accepted
+status: superseded by [ADR-0044](0044-serve-9p-with-a-small-server-of-our-own-on-9fans-net-go-plan9.md)
 date: 2026-05-17
 ---
 

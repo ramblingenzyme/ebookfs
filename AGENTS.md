@@ -4,7 +4,7 @@
 
 - `main.go` — entry point
 - `cmd/` — standalone tools: `opf`
-- `internal/` — app code: `atomicfs`, `config`, `frontend`, `fs`, `identifier`, `kosync`, `naming`, `opds`, `sliceutil`, `testing` (shared test helpers), `xmltree`, `zipfile`
+- `internal/` — app code: `atomicfs`, `config`, `frontend`, `fs`, `identifier`, `kosync`, `naming`, `ninep`, `opds`, `sliceutil`, `testing` (shared test helpers), `xmltree`, `zipfile`
 - `pkg/cbz/` — public CBZ parsing library (`README.md`), flat
 - `pkg/epub/` — public EPUB parsing library (`README.md`), flat
 - `pkg/pdf/` — public PDF metadata library (`README.md`), flat
