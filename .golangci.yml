@@ -43,6 +43,7 @@ linters:
             - github.com/ramblingenzyme/ebookfs/internal/naming
             - github.com/ramblingenzyme/ebookfs/internal/sliceutil
             - github.com/ramblingenzyme/ebookfs/internal/xml
+            - github.com/ramblingenzyme/ebookfs/internal/zipfile
             - github.com/ramblingenzyme/ebookfs/internal/testing
             - github.com/BurntSushi/toml
             - github.com/beevik/etree

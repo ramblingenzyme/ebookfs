@@ -218,11 +218,11 @@ Closed: Thu, 24 Dec 2026 11:54:49 +1100
 Created: Tue, 08 Dec 2026 00:34:56 +1100
 Id: kd2s
 Title: CBZ format parser
-Status: ToDo
+Status: Done
 Type: Task
 Priority: P1
 Parent: 6q3b
-Description: A pkg/cbz package: list the pages in the zip archive, read and write ComicInfo.xml, and expose the first image as the cover. It writes every core field in ADR-0040, and the volume. Saving leaves the pages unchanged. Creating a missing ComicInfo.xml, editing pages and building archives are out of scope. The library adapter is a separate task.
+Description: A pkg/cbz package: list the pages in the zip archive, read and write ComicInfo.xml, creating it if missing, and expose the first image as the cover. It writes every core field in ADR-0040, the volume and the publication date. Saving leaves the pages unchanged. Editing pages and building archives are out of scope. The library adapter is a separate task.
 Label: library
 BlockedBy: vwk9
 Note: 2026-12-23 20:42 pkg/cbz reports a blank title or writer as blank, and the library's CBZ adapter fills in. No title: read as "Saga #12" from the series and number, and saved only when an edit sets a different title. No writer: no authors, filed under Unknown. No title and no series and number: refused as an invalid book.
@@ -232,6 +232,10 @@ Note: 2026-12-23 22:02 The duplicate rule for comics moves here from nfh3. Each 
 Note: 2026-12-23 22:02 The comic adapter chooses its filing by series, volume and number (ADR-0041). A filing has no part that survives the cut of a long name yet, and the volume and number need one.
 Note: 2026-12-23 22:04 Every filing puts its group in the file name today, as the authors. A comic's file name leaves it out, since its name already holds the series.
 Note: 2026-12-24 11:56 The notes above on the library adapter, duplicates and filing now belong to svbu.
+Note: 2026-12-24 18:18 Read side of pkg/cbz is written and tested. Left: Save, README, AGENTS.md layout line, changelog. Tried on the four distinct comics on disk: three have no ComicInfo.xml, and the fourth has a series but no title or number, so the current ingest rules refuse all four. Raised with the user.
+Note: 2026-12-24 18:24 Save, README and changelog are done. The user agreed Save creates a missing ComicInfo.xml. Left: pull out the archive rewriting that pkg/epub and pkg/cbz now both hold.
+Note: 2026-12-24 18:43 Shared code pulled out: internal/zipfile (reading and copying zip entries, used by pkg/epub and pkg/cbz) and one build, check and swap save in internal/atomicfs, used by all three formats. ADR-0043 accepted. Nothing left but the user's review.
+Closed: Thu, 24 Dec 2026 18:54:51 +1100
 
 Created: Tue, 08 Dec 2026 00:34:56 +1100
 Id: svbu
@@ -252,6 +256,7 @@ Note: 2026-12-24 11:56 The comic adapter chooses its filing by series, volume an
 Note: 2026-12-24 11:56 Every filing puts its group in the file name today, as the authors. A comic's file name leaves it out, since its name already holds the series.
 Note: 2026-12-24 11:56 Split: the PDF half, with its notes on author sort and missing authors, is now 3xy7. The library side of kd2s moved here.
 Note: 2026-12-24 12:09 A filing can leave the credit out of the file name again, so a comic only still needs the part that survives a cut.
+Note: 2026-12-24 18:24 The user wants comics with no ComicInfo.xml or no title accepted (ADR-0043, proposed). No title: from the series and number, else from the upload's file name, saved at ingest as PDF does. This replaces the refusal in the note of 2026-12-24 11:56.
 
 Created: Sun, 13 Dec 2026 13:22:34 +1100
 Id: r7fm

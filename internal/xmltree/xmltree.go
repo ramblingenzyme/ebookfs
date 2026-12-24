@@ -170,6 +170,17 @@ func DelAttr(e *etree.Element, space, local string) {
 	}
 }
 
+// Text returns the character data SetText replaces.
+func Text(e *etree.Element) string {
+	var b strings.Builder
+
+	for _, t := range leadingText(e) {
+		b.WriteString(t.Data)
+	}
+
+	return b.String()
+}
+
 // SetText replaces the character data before e's first child element with
 // v. Comments among it stay. v takes the place of the first CDATA section,
 // and keeps its wrapper, if there is one.

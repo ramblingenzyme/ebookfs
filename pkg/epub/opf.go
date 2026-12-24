@@ -319,21 +319,7 @@ func (p *pkgDoc) mintID(el *etree.Element, kind string) string {
 
 // text returns an element's character data before its first child element,
 // with comments skipped and whitespace collapsed (EPUB 3.3 §5.5.2).
-func text(e *etree.Element) string {
-	var b strings.Builder
-
-	for _, t := range e.Child {
-		switch t := t.(type) {
-		case *etree.CharData:
-			b.WriteString(t.Data)
-		case *etree.Comment:
-		default:
-			return collapse(b.String())
-		}
-	}
-
-	return collapse(b.String())
-}
+func text(e *etree.Element) string { return collapse(xmltree.Text(e)) }
 
 // collapse applies XML 1.0 §3.3.3: tab, newline and carriage return become
 // spaces, runs of spaces become one, and the ends are trimmed.

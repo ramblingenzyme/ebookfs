@@ -4,8 +4,6 @@ import (
 	"archive/zip"
 	"errors"
 	"fmt"
-	"io"
-	"io/fs"
 	"net/url"
 	"os"
 	"path"
@@ -14,6 +12,7 @@ import (
 	"github.com/beevik/etree"
 
 	"github.com/ramblingenzyme/ebookfs/internal/xmltree"
+	"github.com/ramblingenzyme/ebookfs/internal/zipfile"
 )
 
 // An entry's declared size is whatever the file claims, so these bound what
@@ -39,7 +38,7 @@ var (
 	ErrNotEpub         = errors.New("not a valid epub")
 	// ErrTooLarge wraps a refusal to read an entry whose declared size is over
 	// a limit. The README lists the limits.
-	ErrTooLarge = errors.New("too large")
+	ErrTooLarge = zipfile.ErrTooLarge
 )
 
 // ErrClosed is returned by a File's methods after Close.
@@ -149,47 +148,17 @@ func (f *File) ReadEntry(name string) ([]byte, error) {
 // Size returns an entry's uncompressed size without decompressing it, or 0 if
 // there is no such entry.
 func (f *File) Size(name string) int64 {
-	if e := f.entry(name); e != nil && !f.closed {
+	if e := zipfile.Entry(f.zip, name); e != nil && !f.closed {
 		return int64(e.UncompressedSize64)
 	}
 
 	return 0
 }
 
-func (f *File) entry(name string) *zip.File {
-	for _, e := range f.zip.File {
-		if e.Name == name {
-			return e
-		}
-	}
-
-	return nil
-}
-
-func (f *File) has(name string) bool { return f.entry(name) != nil }
+func (f *File) has(name string) bool { return zipfile.Entry(f.zip, name) != nil }
 
 func (f *File) read(name string, limit uint64) ([]byte, error) {
-	e := f.entry(name)
-	if e == nil {
-		return nil, fmt.Errorf("%s: %w", name, fs.ErrNotExist)
-	}
-
-	if e.UncompressedSize64 > limit {
-		return nil, fmt.Errorf("%s declares %d bytes, over %d: %w", name, e.UncompressedSize64, limit, ErrTooLarge)
-	}
-
-	rc, err := e.Open()
-	if err != nil {
-		return nil, fmt.Errorf("%s: %w", name, err)
-	}
-	defer rc.Close()
-
-	data, err := io.ReadAll(io.LimitReader(rc, int64(limit)+1))
-	if err != nil {
-		return nil, fmt.Errorf("%s: %w", name, err)
-	}
-
-	return data, nil
+	return zipfile.Read(f.zip, name, limit)
 }
 
 // OCF 3.3 §4.3.3. Trailing whitespace is tolerated, since some producers end

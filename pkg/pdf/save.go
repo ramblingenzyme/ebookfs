@@ -6,8 +6,6 @@ import (
 	"fmt"
 	"io"
 	"maps"
-	"os"
-	"path/filepath"
 	"reflect"
 	"slices"
 	"strings"
@@ -123,67 +121,41 @@ func (b *Book) editable() error {
 
 // replace writes the file with update appended beside the original, checks
 // that it reads back want, and renames it into place.
-func (b *Book) replace(update []byte, want Metadata) (_ *Book, err error) {
-	tmp, err := os.CreateTemp(filepath.Dir(b.path), SaveTempPattern)
-	if err != nil {
-		return nil, err
-	}
+func (b *Book) replace(update []byte, want Metadata) (*Book, error) {
+	var nb *Book
 
-	defer func() {
-		if err != nil {
-			tmp.Close()
-			os.Remove(tmp.Name())
+	err := atomicfs.Rewrite(b.path, SaveTempPattern,
+		func(w io.Writer) error {
+			if _, err := io.Copy(w, io.NewSectionReader(b.file, 0, b.size)); err != nil {
+				return err
+			}
+
+			_, err := w.Write(update)
+
+			return err
+		},
+		func(tmp string) (err error) {
+			if nb, err = Open(tmp); err != nil {
+				return fmt.Errorf("the update does not read back: %w", err)
+			}
+
+			if !reflect.DeepEqual(nb.Metadata, want) {
+				return fmt.Errorf("the update reads back %+v, not %+v", nb.Metadata, want)
+			}
+
+			return nil
+		})
+	if err != nil {
+		if nb != nil {
+			nb.Close()
 		}
-	}()
 
-	if err := b.writeTemp(tmp, update); err != nil {
 		return nil, err
 	}
 
-	f, err := OpenFromFile(tmp, tmp.Name())
-	if err != nil {
-		return nil, fmt.Errorf("the update does not read back: %w", err)
-	}
-
-	nb, err := read(f)
-	if err != nil {
-		return nil, fmt.Errorf("the update does not read back: %w", err)
-	}
-
-	if !reflect.DeepEqual(nb.Metadata, want) {
-		return nil, fmt.Errorf("the update reads back %+v, not %+v", nb.Metadata, want)
-	}
-
-	if err := atomicfs.Rename(tmp.Name(), b.path); err != nil {
-		return nil, err
-	}
-
-	f.owned, f.path = true, b.path
+	nb.path = b.path
 
 	return nb, nil
-}
-
-// writeTemp writes the original's bytes then update to tmp, with the
-// original's permissions.
-func (b *Book) writeTemp(tmp *os.File, update []byte) error {
-	fi, err := b.file.Stat()
-	if err != nil {
-		return err
-	}
-
-	if _, err := io.Copy(tmp, io.NewSectionReader(b.file, 0, b.size)); err != nil {
-		return err
-	}
-
-	if _, err := tmp.Write(update); err != nil {
-		return err
-	}
-
-	if err := tmp.Chmod(fi.Mode().Perm()); err != nil {
-		return err
-	}
-
-	return tmp.Sync()
 }
 
 // update builds the incremental update (§7.5.6) that brings each store in

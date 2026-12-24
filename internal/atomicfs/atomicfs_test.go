@@ -2,6 +2,7 @@ package atomicfs_test
 
 import (
 	"errors"
+	"io"
 	"os"
 	"path/filepath"
 	"testing"
@@ -210,5 +211,47 @@ func TestRemoveAllSucceedsWhenTheTrashedCopyStays(t *testing.T) {
 
 	if left, _ := filepath.Glob(filepath.Join(trash, "*", "book")); len(left) != 1 {
 		t.Errorf("trash holds %v, want the undeletable copy", left)
+	}
+}
+
+func TestRewriteKeepsModeAndChecksFirst(t *testing.T) {
+	p := filepath.Join(t.TempDir(), "f")
+	if err := os.WriteFile(p, []byte("old"), 0o640); err != nil {
+		t.Fatal(err)
+	}
+
+	write := func(w io.Writer) error {
+		_, err := io.WriteString(w, "new")
+		return err
+	}
+
+	for _, tc := range []struct {
+		check error
+		want  string
+	}{{errFault, "old"}, {nil, "new"}} {
+		err := atomicfs.Rewrite(p, ".tmp-*", write, func(tmp string) error {
+			if got, err := os.ReadFile(tmp); err != nil || string(got) != "new" {
+				t.Errorf("check saw %q, %v", got, err)
+			}
+
+			return tc.check
+		})
+		if !errors.Is(err, tc.check) {
+			t.Errorf("got %v, want %v", err, tc.check)
+		}
+
+		got, err := os.ReadFile(p)
+		if err != nil || string(got) != tc.want {
+			t.Errorf("got %q, %v, want %q", got, err, tc.want)
+		}
+
+		names, err := os.ReadDir(filepath.Dir(p))
+		if err != nil || len(names) != 1 {
+			t.Errorf("left behind %v, %v", names, err)
+		}
+	}
+
+	if fi, err := os.Stat(p); err != nil || fi.Mode().Perm() != 0o640 {
+		t.Errorf("mode %v, %v", fi.Mode(), err)
 	}
 }

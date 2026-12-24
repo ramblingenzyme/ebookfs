@@ -5,13 +5,12 @@ import (
 	"fmt"
 	"hash/crc32"
 	"io"
-	"os"
-	"path/filepath"
 	"slices"
 	"time"
 
 	"github.com/ramblingenzyme/ebookfs/internal/atomicfs"
 	"github.com/ramblingenzyme/ebookfs/internal/xmltree"
+	"github.com/ramblingenzyme/ebookfs/internal/zipfile"
 )
 
 const (
@@ -187,52 +186,25 @@ func (b *Book) encrypted() (map[string]bool, error) {
 }
 
 func (b *Book) replace(edits map[string][]byte) error {
-	fi, err := os.Stat(b.path)
+	err := atomicfs.Rewrite(b.path, SaveTempPattern,
+		func(w io.Writer) error { return b.writeArchive(w, edits) },
+		func(tmp string) error {
+			check, err := Open(tmp)
+			if err != nil {
+				return fmt.Errorf("the rewritten epub does not open: %w", err)
+			}
+
+			return check.Close()
+		})
 	if err != nil {
-		return err
-	}
-
-	tmp, err := os.CreateTemp(filepath.Dir(b.path), SaveTempPattern)
-	if err != nil {
-		return err
-	}
-
-	defer os.Remove(tmp.Name())
-
-	err = b.writeArchive(tmp, edits)
-	if err == nil {
-		err = tmp.Chmod(fi.Mode().Perm())
-	}
-
-	if err == nil {
-		err = tmp.Sync()
-	}
-
-	if closeErr := tmp.Close(); err == nil {
-		err = closeErr
-	}
-
-	if err != nil {
-		return err
-	}
-
-	check, err := Open(tmp.Name())
-	if err != nil {
-		return fmt.Errorf("the rewritten epub does not open: %w", err)
-	}
-
-	check.Close()
-
-	if err := atomicfs.Rename(tmp.Name(), b.path); err != nil {
 		return err
 	}
 
 	return b.reopen()
 }
 
-// writeArchive copies every entry, raw, except the first of each name in
-// edits, which it rewrites with the original's method and time. mimetype is
-// written first, stored, with no extra field, as OCF 3.3 §4.3.3 requires.
+// writeArchive copies the archive with edits applied. mimetype is written first,
+// stored, with no extra field, as OCF 3.3 §4.3.3 requires.
 func (b *Book) writeArchive(w io.Writer, edits map[string][]byte) error {
 	zw := zip.NewWriter(w)
 
@@ -240,40 +212,12 @@ func (b *Book) writeArchive(w io.Writer, edits map[string][]byte) error {
 		return err
 	}
 
-	done := map[string]bool{}
-
-	for _, f := range b.zip.File {
-		data, edited := edits[f.Name]
-
-		switch {
-		case f.Name == mimetypeName:
-		case !edited || done[f.Name]:
-			if err := zw.Copy(f); err != nil {
-				return err
-			}
-		default:
-			done[f.Name] = true
-			if err := writeEntry(zw, f, data); err != nil {
-				return err
-			}
-		}
-	}
-
-	return zw.Close()
-}
-
-func writeEntry(zw *zip.Writer, f *zip.File, data []byte) error {
-	w, err := zw.CreateHeader(&zip.FileHeader{
-		Name: f.Name, Comment: f.Comment, Method: f.Method, Modified: f.Modified,
-		ExternalAttrs: f.ExternalAttrs, CreatorVersion: f.CreatorVersion, NonUTF8: f.NonUTF8,
-	})
-	if err != nil {
+	rest := slices.DeleteFunc(slices.Clone(b.zip.File), func(f *zip.File) bool { return f.Name == mimetypeName })
+	if err := zipfile.Copy(zw, rest, edits); err != nil {
 		return err
 	}
 
-	_, err = w.Write(data)
-
-	return err
+	return zw.Close()
 }
 
 // writeMimetype writes raw, since a stored entry from CreateHeader gets a

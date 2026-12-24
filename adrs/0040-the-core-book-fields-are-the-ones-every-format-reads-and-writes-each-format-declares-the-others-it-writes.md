@@ -1,5 +1,5 @@
 ---
-status: accepted
+status: amended by [ADR-0043](0043-a-cbz-with-no-comicinfo-xml-or-no-title-is-accepted-titled-from-its-file-name.md)
 date: 2026-12-20
 ---
 

@@ -6,6 +6,7 @@ package atomicfs
 import (
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"os"
 	"path/filepath"
@@ -26,6 +27,31 @@ func fault() error {
 // Write replaces path with data through a temp file named by pattern, in
 // os.CreateTemp form, beside it. A failure leaves path unchanged.
 func Write(path, pattern string, data []byte) error {
+	return replace(path, pattern, func(tmp *os.File) error {
+		_, err := tmp.Write(data)
+		return err
+	}, nil)
+}
+
+// Rewrite is Write for a file that exists, whose permissions it keeps. write
+// produces the contents, and path is replaced only if check then accepts the
+// temp file.
+func Rewrite(path, pattern string, write func(io.Writer) error, check func(tmp string) error) error {
+	fi, err := os.Stat(path)
+	if err != nil {
+		return err
+	}
+
+	return replace(path, pattern, func(tmp *os.File) error {
+		if err := write(tmp); err != nil {
+			return err
+		}
+
+		return tmp.Chmod(fi.Mode().Perm())
+	}, check)
+}
+
+func replace(path, pattern string, fill func(*os.File) error, check func(tmp string) error) error {
 	if err := fault(); err != nil {
 		return fmt.Errorf("creating temp file: %w", err)
 	}
@@ -35,11 +61,9 @@ func Write(path, pattern string, data []byte) error {
 		return fmt.Errorf("creating temp file: %w", err)
 	}
 
-	tmpPath := tmp.Name()
+	defer os.Remove(tmp.Name())
 
-	defer os.Remove(tmpPath)
-
-	_, err = tmp.Write(data)
+	err = fill(tmp)
 	if err == nil {
 		err = fault()
 	}
@@ -56,7 +80,13 @@ func Write(path, pattern string, data []byte) error {
 		return fmt.Errorf("writing temp file: %w", err)
 	}
 
-	if err := Rename(tmpPath, path); err != nil {
+	if check != nil {
+		if err := check(tmp.Name()); err != nil {
+			return err
+		}
+	}
+
+	if err := Rename(tmp.Name(), path); err != nil {
 		return fmt.Errorf("renaming: %w", err)
 	}
 

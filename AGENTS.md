@@ -4,7 +4,8 @@
 
 - `main.go` — entry point
 - `cmd/` — standalone tools: `opf`
-- `internal/` — app code: `atomicfs`, `config`, `frontend`, `fs`, `identifier`, `kosync`, `naming`, `opds`, `sliceutil`, `testing` (shared test helpers), `xmltree`
+- `internal/` — app code: `atomicfs`, `config`, `frontend`, `fs`, `identifier`, `kosync`, `naming`, `opds`, `sliceutil`, `testing` (shared test helpers), `xmltree`, `zipfile`
+- `pkg/cbz/` — public CBZ parsing library (`README.md`), flat
 - `pkg/epub/` — public EPUB parsing library (`README.md`), flat
 - `pkg/pdf/` — public PDF metadata library (`README.md`), flat
 - `pkg/library/` — library management (config, concurrency); `internal/` holds `book` (+ `edits`), `epub`, `formats`, `fsutil`, `index`, `pdf`, `store`
@@ -129,8 +130,8 @@ main_test.go, and each package through its exported API.
 ## Changelog
 
 `thoth prime` gives the workflow. The audience is anyone who runs the binary,
-mounts over 9P, browses the OPDS catalog, or imports `pkg/library`, `pkg/epub`
-or `pkg/pdf`.
+mounts over 9P, browses the OPDS catalog, or imports `pkg/library`, `pkg/cbz`,
+`pkg/epub` or `pkg/pdf`.
 
   - A fix names the symptom the user saw.
   - One paragraph per entry. The mechanism may appear if it changes what the
@@ -156,7 +157,7 @@ Run `thoth prime` before starting work.
     abstraction, so its exported API is disconnected from usage. An exported
     method with no caller outside tests is intended, not dead. Give it a
     contract test in its package's black-box file.
-  - **Before adding to pkg/:** pkg/epub, pkg/pdf and pkg/library are
+  - **Before adding to pkg/:** pkg/cbz, pkg/epub, pkg/pdf and pkg/library are
     standalone public libraries, with users who have never heard of ebookfs.
     None grows API or behaviour to serve an ebookfs need. Ask whether a user of
     the package alone would want the change as written. If not, the rule
