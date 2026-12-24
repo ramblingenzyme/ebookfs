@@ -187,11 +187,13 @@ Parent: 6q3b
 Created: Tue, 08 Dec 2026 00:22:27 +1100
 Id: agkb
 Title: Separate library configuration from serving
-Status: ToDo
+Status: WontDo
 Description: Split library.Open into a two-phase lifecycle: a Builder returned by Open for registering hooks and reading initial state, and a Library returned by Start that freezes the hook set and allows mutations. This closes the startup race described in ADR-0038, where a hook can register after a frontend has started serving. Changes the public pkg/library API: Open return type, Hook.Setup signature, and fs.New / kosync.New constructors.
 Label: library
 Priority: P1
 Parent: 6q3b
+Closed: Thu, 24 Dec 2026 19:20:37 +1100
+Note: 2026-12-24 19:20 Superseded by dek9: splitting ingest pipeline hooks from an atomic state-sync Observer subscription closes the startup race without splitting Library into Builder and Start types, and also notifies observers on reindex.
 
 Created: Tue, 08 Dec 2026 00:31:20 +1100
 Id: 6q3b
@@ -260,6 +262,8 @@ Note: 2026-12-24 18:24 The user wants comics with no ComicInfo.xml or no title a
 Note: 2026-12-24 19:09 The CBZ adapter and its filing are written and tested, but the format is not registered, so ingest still refuses comics. Filing has a part that is never cut, holding volume and number. Left, in order: the identity column for duplicates, registering the format with end-to-end tests, then volume in 9P and OPDS.
 Note: 2026-12-24 19:15 Duplicates now compare a per-format identity stored in the index. Left: register the format with end-to-end tests, then volume in 9P and OPDS.
 Note: 2026-12-24 19:18 Comics are switched on: ingest, edit, reindex, 9P, OPDS and duplicates are tested end to end. by-series entries start with the volume. Left: volume as an editable 9P field, and in OPDS.
+Note: 2026-12-24 19:20 Volume is an editable 9P file on comics only. OPDS has no slot for a volume: a series holds only a name and a number. Nothing left but the user's review.
+Closed: Thu, 24 Dec 2026 19:21:15 +1100
 
 Created: Sun, 13 Dec 2026 13:22:34 +1100
 Id: r7fm
@@ -425,3 +429,83 @@ Note: 2026-12-24 11:56 Filing puts the group in the file name, so a PDF with no 
 Note: 2026-12-24 12:09 Decided: a PDF with no author is filed as Unknown/Title (id)/Title.pdf.
 Note: 2026-12-24 12:23 Decided: a PDF with no title takes its upload's file name, written into the file. A signed one with no title is still refused.
 Closed: Thu, 24 Dec 2026 12:23:40 +1100
+
+Created: Thu, 24 Dec 2026 19:20:28 +1100
+Id: t5nv
+Title: Replace forked go9p with virtual 9P routing on 9fans.net/go/plan9
+Status: ToDo
+Type: Task
+Priority: P2
+Description: Serve the 9P namespace from virtual directory and file nodes evaluated against the library rather than an eagerly synchronized in-memory StaticDir tree, replacing the forked go9p dependency with a thin 9P2000 server loop built on 9fans.net/go/plan9 (already in go.mod) and drafting a proposed ADR superseding ADR-0008. Process connection fid-table mutations (attach, walk, clunk, remove, version) in wire arrival order so pipelined Tclunk+Twalk fid reuse from plan9port clients (9p, 9pfuse) cannot race, support Tflush, and close open file handles and staged uploads when a client disconnects. Assign deterministic Qid paths per virtual node, keep rising Qid versions (>= 1, strictly increasing on every edit to that book even within the same second) on every file in a book directory while keeping version 0 on generated root files (/ctl, /log, /stats), resolve .. walks to the directory the fid walked from, reject wstat renames/chmod on synthetic nodes while permitting length-0 truncation on writable files, and answer search/<id>/results directly via Library.Search. Leave removing Query.Matches to its follow-up task.
+Label: frontend
+Related: jp6m
+BlockedBy: 645u
+Note: 2026-12-24 21:20 The wire contract is the TestWire tests. Four are skipped for go9p defects and must be unskipped here: .. from a book, refused wstats, flush of an in-flight request, and disconnect cleanup. A staged upload has no abort in pkg/library, only Ingest, so disconnect cleanup must either ingest (a complete but unclunked upload would then be added) or gain a way to discard. The tests upload half a book, so they accept both.
+
+Created: Thu, 24 Dec 2026 19:20:37 +1100
+Id: dek9
+Title: Split library hooks into ingest pipeline hooks and state observers
+Status: ToDo
+Type: Task
+Priority: P1
+Parent: 6q3b
+Description: Split the unified library.Hook interface into two separate mechanisms before 1.0: (1) ingest pipeline options or hooks for pre-parse file transformation and pre-commit metadata amendment, with pre-commit returning Edits rather than mutating a bibliographic record in place and diffing it back; and (2) a state-sync Observer subscription that atomically delivers the current book snapshot before registering for live post-commit events, and delivers fresh state after a reindex. Observer events must keep meaningful lifecycle granularity (distinct ingest, edit, delete and initial/reindex sync rather than collapsing ingest and edit into a coarse put), and provide deadlock-free sidecar/content access without recursive lock acquisition. Reject proposed ADR-0038 and record the replacement ADR when designing the exact signatures.
+Label: library
+Related: fnxz
+
+Created: Thu, 24 Dec 2026 19:20:50 +1100
+Id: swey
+Title: Remove the frontend runner abstraction in favour of direct mux and server wiring
+Status: ToDo
+Type: Task
+Priority: P2
+Description: Remove the internal/frontend Runner and HTTPFrontend framework and the HTTPFrontend wrapper methods on OPDS and kosync. Mount the OPDS and kosync http.Handlers directly on an http.ServeMux in main: keep the bare /sync to /sync/ redirect alongside http.StripPrefix("/sync", ...) for kosync, and do not start an HTTP listener when neither opds.enable nor kosync.enable is true (even if http.listen is set; fail startup if an HTTP service is enabled when http.listen is empty). Coordinate serving and graceful shutdown of the 9P server and optional HTTP server directly in main, preserving ADR-0026's rule that an early exit from either listener shuts down the other and exits non-zero. Keep the consumer Library interfaces in internal/opds and internal/kosync that unit tests use.
+Label: frontend
+
+Created: Thu, 24 Dec 2026 19:20:50 +1100
+Id: zh7e
+Title: Denormalize series storage onto books and remove Series.ID and Author.ID
+Status: ToDo
+Type: Task
+Priority: P1
+Description: Store a book's series name and series position directly as nullable columns on the books table in SQLite instead of maintaining a normalized series table and orphan-sweep queries. Bump the index schema version and regenerate SQL queries. Remove Series.ID and the deprecated Author.ID field from the public pkg/library types before 1.0, and record the Series.ID removal in the changelog via thoth (Author.ID already has an unreleased changelog entry).
+Label: library
+
+Created: Thu, 24 Dec 2026 19:24:12 +1100
+Id: 645u
+Title: Add wire-level 9P contract tests ahead of the 9P server rewrite
+Status: Done
+Type: Task
+Priority: P2
+Description: Add black-box 9P wire-protocol contract tests exercising the server through a network connection rather than internal node types, so the 9P rewrite has a complete regression target independent of go9p. Cover: (1) .. parent walks out of a book directory entered via different shared listings (books/, by-author/, by-tag/, search/); (2) holding an open fid on a book file or field across a title rename, author rename, or delete; (3) pipelined Tclunk followed immediately by Twalk reusing the same fid number without waiting for Rclunk; (4) Twstat rejection on synthetic directories and read-only files alongside valid length-0 truncation handling; (5) Tflush of an in-flight request; and (6) abrupt TCP disconnect while holding open read and inbox upload fids, verifying handles and staged uploads are cleaned up. Cases that expose known go9p defects can be skipped with an explicit note until the rewrite unskips them.
+Label: frontend
+Note: 2026-12-24 21:20 Added wire-level 9P tests. The four skipped cases fail on go9p for the reason each skip gives, and pass against a throwaway patched go9p.
+Closed: Thu, 24 Dec 2026 21:20:33 +1100
+
+Created: Thu, 24 Dec 2026 21:11:13 +1100
+Id: 3ztg
+Title: Replace named slice filter wrapper types on library.Query with plain slices
+Status: ToDo
+Type: Task
+Priority: P1
+Description: Replace the eight named slice filter wrapper types on library.Query (AuthorFilter, TagFilter, SeriesFilter, StatusFilter, SubjectFilter, PublisherFilter, LanguageFilter, IDFilter) with plain []string and []int64 fields, keeping TitleFilter for its exact-match flag. Keep both SQL search and Query.Matches working through an internal filter table, and update docs/adding-a-field.md to reflect plain slice fields on Query. None of the eight wrapper types appeared in a released version, so no changelog removal entry is needed.
+Label: library
+
+Created: Thu, 24 Dec 2026 21:11:14 +1100
+Id: w63p
+Title: Unify book ID issuance on .last-id and trim redundant index rebuild steps
+Status: ToDo
+Type: Task
+Priority: P1
+Description: Issue book IDs from a single persistent .last-id floor on disk plus an in-memory counter rather than maintaining a duplicate sequence table in SQLite. Seed the counter on library open from the higher of .last-id and the highest ID found on disk, and re-seed both the counter and .last-id whenever a reindex observes a higher ID on disk so a book directory added out-of-band cannot collide with the next upload. Remove the SQLite sequence table and its queries, bump the index schema version, and remove the redundant table-clearing and pending-op steps in index rebuilds that run immediately after a full schema reset.
+Label: library
+
+Created: Thu, 24 Dec 2026 21:11:14 +1100
+Id: 8xsr
+Title: Remove the in-memory Query.Matches evaluator once 9P search queries SQL
+Status: ToDo
+Type: Task
+Priority: P2
+Description: Once the 9P search/ view answers queries directly through Library.Search instead of filtering an in-memory book registry, remove the in-memory Query.Matches evaluator, the Go-side filter predicates, and the SQL-vs-Go search parity test suite, leaving SQL as the single query execution engine. Update docs/adding-a-field.md so adding a query filter only requires the SQL clause and query syntax. Query.Matches was added after 1.0.0-beta5 and never released, so no changelog removal entry is needed.
+Label: library
+BlockedBy: t5nv
