@@ -157,6 +157,10 @@ func TestVersion(t *testing.T) {
 	if r := version("9P2000", 1<<31); r.Msize > 1<<20 {
 		t.Errorf("agreed to messages of %d bytes", r.Msize)
 	}
+
+	if r := version("9P2000", 1<<20); r.Msize < 128<<10+plan9.IOHDRSZ {
+		t.Errorf("messages of %d bytes split a 128 KiB write in two", r.Msize)
+	}
 }
 
 func TestReplyFitsTheAgreedSize(t *testing.T) {

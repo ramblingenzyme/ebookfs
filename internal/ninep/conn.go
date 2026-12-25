@@ -17,7 +17,9 @@ import (
 )
 
 const (
-	maxMsize = 128 << 10
+	// maxMsize fits a write of 128 KiB, the block size of cp and cat. A round
+	// 128 KiB would leave no room for the header and split each one in two.
+	maxMsize = 128<<10 + plan9.IOHDRSZ
 	// minMsize fits any Rerror and the Rstat of a file with ordinary names.
 	minMsize = 1024
 	// maxEname keeps an error that quotes the client's own megabyte of input
