@@ -255,11 +255,14 @@ func (f *fid) handleWstat(t *plan9.Fcall) (*plan9.Fcall, error) {
 		return nil, err
 	}
 
-	// cp -p and mv set the mode of what they create before closing it, and stop
-	// or complain if they cannot.
+	// cp -p and mv set the mode of what they create before closing it, and rsync
+	// --inplace sets the length. They stop or complain if they cannot.
+	//
+	// ponytail: the length is ignored, so a client that shortens what it wrote
+	// keeps the tail. Pass the length to the Handle if one is seen doing it.
 	if len(f.path) > 1 {
 		if _, created := f.path[len(f.path)-2].(Creator); created {
-			d.Mode = want.Mode
+			d.Mode, d.Length = want.Mode, want.Length
 		}
 	}
 
@@ -293,5 +296,6 @@ func allowWstat(d, want plan9.Dir) bool {
 
 	isDir, writable := d.Mode&plan9.DMDIR != 0, d.Mode&0o222 != 0
 
-	return want.Length == untouched.Length || want.Length == 0 && !isDir && writable
+	return want.Length == untouched.Length || want.Length == d.Length ||
+		want.Length == 0 && !isDir && writable
 }

@@ -258,6 +258,8 @@ func TestWireWstat(t *testing.T) {
 		} {
 			refuse(name, "truncation", func(d *plan9.Dir) { d.Length = 0 })
 		}
+
+		refuse("books/Dune/publisher", "resize", func(d *plan9.Dir) { d.Length = 5 })
 	})
 
 	// Linux v9fs turns O_TRUNC into a Twstat of length 0 that sets the mtime
@@ -299,12 +301,15 @@ func TestWireWstat(t *testing.T) {
 	})
 }
 
-// cp -p and mv set the mode of what they copy before closing it.
-func TestWireUploadTakesAMode(t *testing.T) {
+// cp -p and mv set the mode of what they copy before closing it, and rsync
+// --inplace sets the length.
+func TestWireUploadTakesAModeAndLength(t *testing.T) {
 	p9, addr, _ := serveBooks(t)
 	w := wiretest.Dial(t, addr)
 
-	upload(w, 1, "dune.epub", string(epubtest.Bytes(epubtest.Simple("Dune", "Frank Herbert"), nil)))
+	epub := string(epubtest.Bytes(epubtest.Simple("Dune", "Frank Herbert"), nil))
+	upload(w, 1, "dune.epub", epub)
+	w.RPC(wiretest.WstatCall(t, 1, func(d *plan9.Dir) { d.Length = uint64(len(epub)) }))
 	// Linux v9fs walks to a file it has created, to get a fid that is not open.
 	w.Walk(wiretest.RootFid, 2, "inbox/dune.epub")
 	w.RPC(wiretest.WstatCall(t, 2, func(d *plan9.Dir) { d.Mode = 0o600 }))
