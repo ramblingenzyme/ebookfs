@@ -1,4 +1,4 @@
 ---
 bump: patch
 ---
-Every book is listed over 9P when one is titled like the name given to a duplicate. With a book titled "Foo (3)" and two titled "Foo", the second numbered 3, one of them was missing from `books/`.
+**Duplicate titles over 9P.** When several books share a title, the one added first keeps the plain name and the others get their id after it, so a book titled like a numbered duplicate (a "Foo (3)" with two "Foo") no longer vanishes from `books/`.

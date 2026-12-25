@@ -1,4 +1,4 @@
 ---
 bump: minor
 ---
-**Error sentinels in `pkg/epub` and `pkg/pdf`.** A refused edit wraps `ErrUneditable` when the file blocks it, such as a signature or encryption, and `ErrInvalidValue` when the caller's value cannot be written. `pkg/epub` wraps `ErrTooLarge` for an entry over its size limit. Match them with `errors.Is` instead of the error text.
+**Error sentinels in `pkg/epub` and `pkg/pdf`.** A refused edit wraps `ErrUneditable` when the file blocks it or `ErrInvalidValue` when the value cannot be written, and `pkg/epub` uses `ErrTooLarge` for an over-limit entry, so match them with `errors.Is` instead of the error text.
