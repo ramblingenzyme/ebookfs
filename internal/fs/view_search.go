@@ -5,6 +5,7 @@ import (
 	"os"
 	"slices"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
 
@@ -150,8 +151,8 @@ func (d *searchDir) cleanupLoop() {
 	}
 }
 
-// cloneFile allocates a search handle on each open, and reads as its name. The
-// handle outlives the open.
+// cloneFile allocates a search handle on the first read of each open, and reads
+// as its name. The handle outlives the open.
 type cloneFile struct {
 	vfile.Node
 
@@ -163,5 +164,22 @@ func newCloneFile(d *searchDir) *cloneFile {
 }
 
 func (f *cloneFile) Open(uint8) (ninep.Handle, error) {
-	return vfile.Bytes([]byte(f.search.allocateHandle().Name() + "\n")), nil
+	return vfile.ReadOnly(&cloneReader{search: f.search}), nil
 }
+
+// cloneReader waits for a read because 9pfuse answers access(2) by opening and
+// clunking the file, and fish calls that on each path it highlights or completes.
+type cloneReader struct {
+	search *searchDir
+	name   string // empty until the first read
+}
+
+func (r *cloneReader) ReadAt(p []byte, off int64) (int, error) {
+	if r.name == "" {
+		r.name = r.search.allocateHandle().Name() + "\n"
+	}
+
+	return strings.NewReader(r.name).ReadAt(p, off)
+}
+
+func (*cloneReader) Close() error { return nil }

@@ -121,12 +121,17 @@ func wantHandles(t *testing.T, d *searchDir, want ...*searchHandle) {
 	}
 }
 
-func TestCloneAllocatesOncePerOpen(t *testing.T) {
+// An open that is never read is how 9pfuse answers access(2).
+func TestCloneAllocatesOnFirstRead(t *testing.T) {
 	d := newSearch(t, 0, 0)
 	clone := newCloneFile(d)
 
 	_, err := clone.Stat()
 	epubtest.Must(t, err)
+
+	unread, err := clone.Open(plan9.OREAD)
+	epubtest.Must(t, err)
+	epubtest.Must(t, unread.Close())
 	wantHandles(t, d)
 
 	for _, want := range []string{"1\n", "2\n"} {
