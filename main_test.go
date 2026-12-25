@@ -83,6 +83,22 @@ key = 1
 		t.Error("inbox accepted junk")
 	}
 
+	forged := "a\nb.epub"
+	if err := p9.write("/inbox/"+forged, "junk", true, true); err == nil {
+		t.Error("inbox accepted junk")
+	}
+
+	log := p9.read("/log")
+	for _, want := range []string{
+		`ingest "new.epub"\s+ok: added as book 1\n`,
+		`ingest "junk.epub"\s+error: .*format`,
+		`ingest "a\\nb.epub"\s+error: `,
+	} {
+		if !regexp.MustCompile(want).MatchString(log) {
+			t.Errorf("log lacks %q:\n%s", want, log)
+		}
+	}
+
 	t.Run("9P", p9.test)
 	t.Run("OPDS", func(t *testing.T) { testOPDS(t, "http://"+web) })
 	t.Run("kosync", func(t *testing.T) { testKOSync(t, "http://"+web, root, p9) })
@@ -292,6 +308,13 @@ func (p ninePClient) test(t *testing.T) {
 	for i := 0; i < len(bad); i += 2 {
 		if p.write(dune+bad[i], bad[i+1], false, true) == nil {
 			t.Errorf("%s accepted %.20q", bad[i], bad[i+1])
+		}
+	}
+
+	failed := p.read("/log")
+	for _, name := range []string{"rating", "status", "title", "authors"} {
+		if !regexp.MustCompile(`edit book \d+ ` + name + `\s+error: `).MatchString(failed) {
+			t.Errorf("log lacks the refused %s edit:\n%s", name, failed)
 		}
 	}
 
@@ -1037,6 +1060,10 @@ func TestCBZReachesEveryFrontend(t *testing.T) {
 		}
 	}
 
+	if log := p9.read("/log"); !regexp.MustCompile(`edit book \d+ cover\.jpg\s+error: `).MatchString(log) {
+		t.Errorf("log lacks the refused cover:\n%s", log)
+	}
+
 	const dir, file = "/books/The Will/", "Saga v02 #010A.cbz"
 
 	check := func(when string) {
@@ -1295,8 +1322,6 @@ func TestKOSyncFollowsTheBook(t *testing.T) {
 
 // A generated name can collide with a book literally titled that way.
 func TestGeneratedNamesDoNotCollideWithTitles(t *testing.T) {
-	t.Skip("known gap, marked ponytail on disambiguatedName")
-
 	cfg, _, ninep, _ := serveConfig(t)
 	p9, stop := start(t, cfg, ninep)
 

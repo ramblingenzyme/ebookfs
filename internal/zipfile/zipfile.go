@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"strings"
 )
 
 // ErrTooLarge wraps a refusal to read an entry whose declared size is over the
@@ -60,7 +61,7 @@ func Copy(zw *zip.Writer, files []*zip.File, edits map[string][]byte) error {
 	for _, f := range files {
 		data, edited := edits[f.Name]
 		if !edited || done[f.Name] {
-			if err := zw.Copy(f); err != nil {
+			if err := copyEntry(zw, f); err != nil {
 				return err
 			}
 
@@ -69,10 +70,7 @@ func Copy(zw *zip.Writer, files []*zip.File, edits map[string][]byte) error {
 
 		done[f.Name] = true
 
-		w, err := zw.CreateHeader(&zip.FileHeader{
-			Name: f.Name, Comment: f.Comment, Method: f.Method, Modified: f.Modified,
-			ExternalAttrs: f.ExternalAttrs, CreatorVersion: f.CreatorVersion, NonUTF8: f.NonUTF8,
-		})
+		w, err := zw.CreateHeader(header(f))
 		if err != nil {
 			return err
 		}
@@ -83,4 +81,24 @@ func Copy(zw *zip.Writer, files []*zip.File, edits map[string][]byte) error {
 	}
 
 	return nil
+}
+
+// copyEntry copies f raw, unless it is a directory holding an empty compressed
+// stream. archive/zip refuses to write a directory's bytes, so that one is
+// written with none.
+func copyEntry(zw *zip.Writer, f *zip.File) error {
+	if strings.HasSuffix(f.Name, "/") && f.CompressedSize64 > 0 && f.UncompressedSize64 == 0 {
+		_, err := zw.CreateHeader(header(f))
+		return err
+	}
+
+	return zw.Copy(f)
+}
+
+// header returns what a rewritten entry keeps of f.
+func header(f *zip.File) *zip.FileHeader {
+	return &zip.FileHeader{
+		Name: f.Name, Comment: f.Comment, Method: f.Method, Modified: f.Modified,
+		ExternalAttrs: f.ExternalAttrs, CreatorVersion: f.CreatorVersion, NonUTF8: f.NonUTF8,
+	}
 }

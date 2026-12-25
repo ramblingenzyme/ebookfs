@@ -1,131 +1,78 @@
 package fs
 
 import (
+	"maps"
+	"os"
 	"slices"
 
-	"github.com/ramblingenzyme/go9p/fs"
-	"github.com/ramblingenzyme/go9p/proto"
-
 	"github.com/ramblingenzyme/ebookfs/internal/fs/book"
-	"github.com/ramblingenzyme/ebookfs/internal/fs/registry"
+	"github.com/ramblingenzyme/ebookfs/internal/fs/catalog"
 	"github.com/ramblingenzyme/ebookfs/internal/fs/vfile"
 	"github.com/ramblingenzyme/ebookfs/internal/naming"
+	"github.com/ramblingenzyme/ebookfs/internal/ninep"
 	"github.com/ramblingenzyme/ebookfs/pkg/library"
 )
 
-var (
-	newStat    = vfile.NewStat
-	newDirStat = vfile.NewDirStat
-)
-
-type namedBookDir struct {
-	*book.BookDir
-	baseStat proto.Stat
-	name     func(*library.Book) string
-}
-
-// newNamedBookDir gives dir a Qid distinct from the bare BookDir's, so one book
-// listed in two views is two entries. Stat overwrites the name on every call.
-func newNamedBookDir(f *fs.FS, dir *book.BookDir, fn func(*library.Book) string) *namedBookDir {
-	return &namedBookDir{
-		BookDir:  dir,
-		baseStat: *newDirStat(f, ""),
-		name:     fn,
-	}
-}
-
-func (n *namedBookDir) Stat() proto.Stat {
-	s := n.baseStat
-	s.Name = n.name(n.BookDir.Book())
-
-	return s
-}
-
-// groupingDir is the shared base for by-x view directories. StaticDir is a
-// pointer, never a value, because fs.StaticDir embeds sync.RWMutex (via its
-// BaseFile). Copying a mutex after first use is undefined behaviour, and
-// groupingDir is returned and embedded by value.
+// groupingDir is a by-x directory, which holds one listing per key its books
+// yield. A group exists while a book is in it.
 type groupingDir struct {
-	*fs.StaticDir
-	f *fs.FS
+	vfile.Node
+
+	src *book.Source
+	// keys returns values as the book holds them. groups makes them safe as
+	// names.
+	keys func(*library.Book) []string
+	list func([]*library.Book) *listing
 }
 
-func newGroupingDir(f *fs.FS, name string) groupingDir {
-	return groupingDir{
-		StaticDir: fs.NewStaticDir(newDirStat(f, name)),
-		f:         f,
-	}
+func newGroupingDir(src *book.Source, path string, keys func(*library.Book) []string, list func([]*library.Book) *listing) *groupingDir {
+	return &groupingDir{vfile.DirNode(path), src, keys, list}
 }
 
-// pruneEmpty is safe to call unconditionally after removing an entry.
-func (g *groupingDir) pruneEmpty(name string) {
-	child, ok := g.Children()[name]
-	if !ok {
-		return
+func (d *groupingDir) Walk(name string) (ninep.Node, error) {
+	if _, ok := d.groups(d.src.Snapshot())[name]; !ok {
+		return nil, os.ErrNotExist
 	}
 
-	if dir, ok := child.(fs.Dir); ok && len(dir.Children()) == 0 {
-		g.StaticDir.DeleteChild(name)
-	}
+	return d.group(name), nil
 }
 
-// childDir builds the named child on first use. factory receives a stat whose
-// name is already set.
-func (g *groupingDir) childDir(name string, factory func(*proto.Stat) fs.FSNode) fs.FSNode {
-	if child, ok := g.Children()[name]; ok {
-		return child
+func (d *groupingDir) List() ([]ninep.Node, error) {
+	names := slices.Sorted(maps.Keys(d.groups(d.src.Snapshot())))
+	nodes := make([]ninep.Node, len(names))
+
+	for i, name := range names {
+		nodes[i] = d.group(name)
 	}
 
-	ad := factory(newDirStat(g.f, name))
-	vfile.AddChild(g.StaticDir, ad)
-
-	return ad
+	return nodes, nil
 }
 
-func (g *groupingDir) removeFromChild(name string, dir *book.BookDir) {
-	if child, ok := g.Children()[name]; ok {
-		child.(registry.BookView).Remove(dir)
-		g.pruneEmpty(name)
-	}
+func (d *groupingDir) groups(s *catalog.Snapshot) map[string][]*library.Book {
+	return catalog.Derive(s, d.Path, func() map[string][]*library.Book {
+		groups := make(map[string][]*library.Book)
+
+		for _, b := range s.Books {
+			for _, key := range d.keys(b) {
+				name := naming.PathSafe(key)
+				// Two of a book's keys can make one name, as "a/b" and "a-b" do.
+				if g := groups[name]; len(g) == 0 || g[len(g)-1] != b {
+					groups[name] = append(g, b)
+				}
+			}
+		}
+
+		return groups
+	})
 }
 
-// bookListFactory is the child a by-x view builds unless it needs its own
-// listing, as by-series does.
-func bookListFactory(s *proto.Stat) fs.FSNode { return newBookListDir(s) }
+func (d *groupingDir) group(name string) *listingDir {
+	path := d.Path + "/" + name
 
-// keyedDir is a by-x view: one child per key the book yields. A view that
-// files a book under something other than a key it carries embeds groupingDir
-// directly instead.
-type keyedDir struct {
-	groupingDir
-	// keys returns values verbatim. entryNames makes them safe, so a keys
-	// function never sanitizes.
-	keys    func(*library.Book) []string
-	factory func(*proto.Stat) fs.FSNode
-}
-
-func newKeyedDir(reg *registry.BookRegistry, name string, keys func(*library.Book) []string, factory func(*proto.Stat) fs.FSNode) *keyedDir {
-	d := &keyedDir{
-		groupingDir: newGroupingDir(reg.FS(), name),
-		keys:        keys,
-		factory:     factory,
-	}
-	reg.AddView(d)
-
-	return d
-}
-
-// entryNames mints every group name in every by-x view, so a key read verbatim
-// from a book file cannot reach a listing as a name no 9P client can walk to.
-func (d *keyedDir) entryNames(b *library.Book) []string {
-	keys := d.keys(b)
-	names := make([]string, len(keys))
-
-	for i, key := range keys {
-		names[i] = naming.PathSafe(key)
-	}
-
-	return names
+	return &listingDir{vfile.DirNode(path), d.src, func() (*listing, error) {
+		s := d.src.Snapshot()
+		return catalog.Derive(s, path, func() *listing { return d.list(d.groups(s)[name]) }), nil
+	}}
 }
 
 // nameableKeys drops the values naming.CanName refuses, which the library
@@ -143,41 +90,8 @@ func nameableKeys(values []string) []string {
 	return keys
 }
 
-func (d *keyedDir) Add(dir *book.BookDir) {
-	for _, name := range d.entryNames(dir.Book()) {
-		d.childDir(name, d.factory).(registry.BookView).Add(dir)
-	}
-}
-
-// Unmoved holds when the book keeps its keys and each group's listing keeps
-// its entry.
-func (d *keyedDir) Unmoved(old, updated *library.Book) bool {
-	names := d.entryNames(old)
-	if !slices.Equal(names, d.entryNames(updated)) {
-		return false
-	}
-
-	children := d.Children()
-	for _, name := range names {
-		child, ok := children[name].(interface {
-			Unmoved(old, updated *library.Book) bool
-		})
-		if !ok || !child.Unmoved(old, updated) {
-			return false
-		}
-	}
-
-	return true
-}
-
-func (d *keyedDir) Remove(dir *book.BookDir) {
-	for _, name := range d.entryNames(dir.Book()) {
-		d.removeFromChild(name, dir)
-	}
-}
-
-func newByAuthorDir(reg *registry.BookRegistry) *keyedDir {
-	return newKeyedDir(reg, "by-author", authorKeys, bookListFactory)
+func newByAuthorDir(src *book.Source) *groupingDir {
+	return newGroupingDir(src, "/by-author", authorKeys, titleListing)
 }
 
 func authorKeys(b *library.Book) []string {
@@ -191,22 +105,14 @@ func authorKeys(b *library.Book) []string {
 	return nameableKeys(names)
 }
 
-func newByTagDir(reg *registry.BookRegistry) *keyedDir {
-	return newKeyedDir(reg, "by-tag", tagKeys, bookListFactory)
+func newByTagDir(src *book.Source) *groupingDir {
+	return newGroupingDir(src, "/by-tag", func(b *library.Book) []string { return nameableKeys(b.Tags()) }, titleListing)
 }
 
-func tagKeys(b *library.Book) []string { return nameableKeys(b.Tags()) }
-
-func newBySubjectsDir(reg *registry.BookRegistry) *keyedDir {
-	return newKeyedDir(reg, "by-subjects", subjectKeys, bookListFactory)
+func newBySubjectsDir(src *book.Source) *groupingDir {
+	return newGroupingDir(src, "/by-subjects", func(b *library.Book) []string { return nameableKeys(b.Subjects()) }, titleListing)
 }
 
-func subjectKeys(b *library.Book) []string { return nameableKeys(b.Subjects()) }
-
-func newByStatusDir(reg *registry.BookRegistry) *keyedDir {
-	return newKeyedDir(reg, "by-status", statusKeys, bookListFactory)
+func newByStatusDir(src *book.Source) *groupingDir {
+	return newGroupingDir(src, "/by-status", func(b *library.Book) []string { return []string{b.Status()} }, titleListing)
 }
-
-// statusKeys is the one by-status entry b belongs under. Status is drawn from a
-// fixed vocabulary, so it needs no name mapping.
-func statusKeys(b *library.Book) []string { return []string{b.Status()} }

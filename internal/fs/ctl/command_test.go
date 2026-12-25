@@ -154,13 +154,13 @@ func TestBookError(t *testing.T) {
 }
 
 func TestDispatch(t *testing.T) {
-	f := &CtlFile{}
+	x := &executor{}
 	// Unknown command.
-	if got := f.dispatch("nonexistent", nil); !strings.Contains(got, "unknown command") {
+	if got := x.dispatch("nonexistent", nil); !strings.Contains(got, "unknown command") {
 		t.Errorf("unknown cmd = %q", got)
 	}
 	// Known command, wrong arity.
-	if got := f.dispatch("set-status", []string{"only-one"}); !strings.Contains(got, "usage:") {
+	if got := x.dispatch("set-status", []string{"only-one"}); !strings.Contains(got, "usage:") {
 		t.Errorf("wrong arity = %q", got)
 	}
 }
@@ -191,7 +191,7 @@ func TestIdsOnly(t *testing.T) {
 func TestCommandsWithLib(t *testing.T) {
 	tests := []struct {
 		name string
-		fn   func(*CtlFile, []string) string
+		fn   func(*executor, []string) string
 		args []string
 		want []string
 	}{
@@ -208,8 +208,8 @@ func TestCommandsWithLib(t *testing.T) {
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			f := &CtlFile{lib: &fakeLib{}}
-			got := tc.fn(f, tc.args)
+			x := &executor{lib: &fakeLib{}}
+			got := tc.fn(x, tc.args)
 
 			for _, w := range tc.want {
 				if strings.Contains(got, w) {
@@ -236,8 +236,8 @@ func TestExecute(t *testing.T) {
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			f := &CtlFile{lib: &fakeLib{}, cmdLog: NewCommandLog(10)}
-			got := f.execute(tc.input)
+			x := &executor{lib: &fakeLib{}, log: NewLog(10)}
+			got := x.execute(tc.input)
 
 			for _, w := range tc.want {
 				if strings.Contains(got, w) {

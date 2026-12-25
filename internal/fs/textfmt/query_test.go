@@ -36,7 +36,7 @@ func TestParseQuery(t *testing.T) {
 		{"no colon", "sci-fi", library.Query{}, true},
 		{"unknown prefix", "foo:bar", library.Query{}, true},
 		{"non-numeric id", "id:abc", library.Query{}, true},
-		// Reached only if a caller skips its own empty check: searchCtlFile.Close
+		// Reached only if a caller skips its own empty check: vfile.Command
 		// drops empty writes and parseSelection rejects an empty id-spec.
 		{"empty query", "", library.Query{}, true},
 	}

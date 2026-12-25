@@ -3,23 +3,12 @@ package fs
 import "testing"
 
 func TestPadWidth(t *testing.T) {
-	var unset padWidth
-
-	if got := unset.format(10); got != "10" {
-		t.Errorf("unpadded format(10) = %q", got)
-	}
-
-	var p padWidth
-
-	p.set(100)
-
-	if got := p.format(7); got != "007" {
-		t.Errorf("format(7) under 100 = %q, want 007", got)
-	}
-
-	p.set(9)
-
-	if got := p.format(9); got != "9" || p.padded() {
-		t.Errorf("format(9) under 9 = %q, padded = %v; want 9, false", got, p.padded())
+	for _, c := range []struct {
+		largest, n int64
+		want       string
+	}{{0, 0, "0"}, {9, 9, "9"}, {10, 9, "09"}, {99, 7, "07"}, {100, 7, "007"}} {
+		if got := padFor(c.largest).format(c.n); got != c.want {
+			t.Errorf("%d in a listing up to %d = %q, want %q", c.n, c.largest, got, c.want)
+		}
 	}
 }

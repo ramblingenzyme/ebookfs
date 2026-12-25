@@ -5,56 +5,23 @@ import (
 	"strings"
 	"time"
 
-	"github.com/ramblingenzyme/go9p/fs"
-	"github.com/ramblingenzyme/go9p/proto"
-
 	"github.com/ramblingenzyme/ebookfs/internal/fs/vfile"
 	"github.com/ramblingenzyme/ebookfs/pkg/library"
 )
 
-// statsReader is the part of the library statsFile uses: the stats file is
-// one aggregate read.
 type statsReader interface {
 	Stats() (*library.Stats, error)
 }
 
-// statsFile is a read-only root file reporting aggregate library statistics.
-// It has no state of its own. Every Open (and Stat, for an accurate length)
-// re-derives content from lib.Stats, a live SQL aggregate over the index, so
-// the file is always current.
-type statsFile struct {
-	vfile.SnapshotFile
-	lib statsReader
-}
+func newStatsFile(lib statsReader) *vfile.Generated {
+	return vfile.NewGenerated("stats", func() ([]byte, error) {
+		s, err := lib.Stats()
+		if err != nil {
+			return nil, err
+		}
 
-func newStatsFile(f *fs.FS, lib statsReader) *statsFile {
-	sf := &statsFile{lib: lib}
-	sf.SnapshotFile = vfile.NewSnapshotFile(newStat(f, "stats", 0o444), sf.content)
-
-	return sf
-}
-
-func (f *statsFile) content() ([]byte, error) {
-	s, err := f.lib.Stats()
-	if err != nil {
-		return nil, err
-	}
-
-	return []byte(formatStats(s)), nil
-}
-
-// Stat runs the same SQL aggregate as content, so the length is always right.
-//
-// ponytail: `ls -l stats` costs a query, and stat-then-open runs it twice. If
-// that shows in a profile, cache the formatted bytes for a short TTL, or
-// invalidate on BookRegistry Add/Remove by registering as a BookView.
-func (f *statsFile) Stat() proto.Stat {
-	s := f.BaseFile.Stat()
-	if data, err := f.content(); err == nil {
-		s.Length = uint64(len(data))
-	}
-
-	return s
+		return []byte(formatStats(s)), nil
+	})
 }
 
 // formatStats renders s as newline-separated "key: value" lines, matching the

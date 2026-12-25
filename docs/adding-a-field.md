@@ -12,7 +12,7 @@ library or the index. The format names it in `OptionalFields`, fills it in `Bib.
 in `Parse`, and applies it from `Edits.Fields` in `Rewrite`. The name may not be
 one the index already uses (`bookFields` in `fields.go`). To make it a 9P file,
 give it a `field` like `volumeField` (`internal/fs/book/fields.go`), and add it in
-`NewBookDir` for that format alone.
+`Dir.files` (`internal/fs/book/dir.go`) for that format alone.
 
 ## A book metadata field
 
@@ -106,7 +106,7 @@ the row is missing.
 
 15. **9P**: add the field file to `fields` (`internal/fs/book/fields.go`), and
     to the tree in `docs/namespace.md`. A grouping view, like `by-subjects/`,
-    is a `keyedDir` registered in `fs.New`. Its keys go through
+    is a `groupingDir` added to the root in `fs.New`. Its keys go through
     `nameableKeys`, which drops a value that cannot name a directory. Add the
     view to `groupingViews` (`grouping_scenario_test.go`), which runs the rules
     every view shares.
@@ -117,10 +117,9 @@ If the field should be searchable, continue with the next section.
 
 ## A query filter
 
-A filter is answered twice. `index.Search` answers it in SQL, for ctl and
-OPDS. `Query.Matches` answers it in Go, for the `search/` view over the
-registry's books. The two must agree, or a bulk edit and the listing a user
-checked it against select different books.
+A filter is answered twice. `index.Search` answers it in SQL, for ctl, OPDS and
+the `search/` view. `Query.Matches` answers it in Go, for a caller filtering
+books it already holds. The two must agree.
 
 1. **Filter type** (`filter.go`): define a `<Name>Filter` with both `where`
    (the SQL clause, usually one `addIn`) and `matches` (the Go predicate). A

@@ -4,8 +4,6 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/ramblingenzyme/go9p/fs"
-
 	"github.com/ramblingenzyme/ebookfs/internal/fs/vfile"
 )
 
@@ -57,6 +55,8 @@ Examples:
 Notes:
 
   • Operations continue on error; see the log file for details.
+  • The log file also records each file added through inbox/, or
+    why it was refused, and each edit to a book that failed.
 `
 )
 
@@ -79,8 +79,6 @@ func helpText() string {
 	return b.String()
 }
 
-func NewHelpFile(f *fs.FS) *vfile.SnapshotFile {
-	help := vfile.NewSnapshotFile(newStat(f, "help", 0o444), func() ([]byte, error) { return []byte(helpText()), nil })
-
-	return &help
+func NewHelpFile() *vfile.Generated {
+	return vfile.NewGenerated("help", func() ([]byte, error) { return []byte(helpText()), nil })
 }

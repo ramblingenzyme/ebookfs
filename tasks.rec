@@ -287,11 +287,13 @@ Related: agkb
 Created: Tue, 15 Dec 2026 08:55:00 +1100
 Id: jp6m
 Title: The 9P server's start and shutdown race
-Status: ToDo
+Status: Done
 Type: Bug
 Priority: P3
 Description: Stopping the 9P server reads state that starting it writes, from another goroutine, with nothing ordering the two. A shutdown that arrives while the server is still starting, such as a signal straight after launch, races with it. The race detector reports it when a test starts and stops the server back to back.
 Label: frontend
+Note: 2026-12-24 21:39 Fixed by the new 9P server. The race detector reports nothing when a test starts and stops it.
+Closed: Thu, 24 Dec 2026 21:39:03 +1100
 
 Created: Tue, 15 Dec 2026 13:40:23 +1100
 Id: ff8m
@@ -433,7 +435,7 @@ Closed: Thu, 24 Dec 2026 12:23:40 +1100
 Created: Thu, 24 Dec 2026 19:20:28 +1100
 Id: t5nv
 Title: Replace forked go9p with virtual 9P routing on 9fans.net/go/plan9
-Status: ToDo
+Status: Done
 Type: Task
 Priority: P2
 Description: Serve the 9P namespace from virtual directory and file nodes evaluated against the library rather than an eagerly synchronized in-memory StaticDir tree, replacing the forked go9p dependency with a thin 9P2000 server loop built on 9fans.net/go/plan9 (already in go.mod) and drafting a proposed ADR superseding ADR-0008. Process connection fid-table mutations (attach, walk, clunk, remove, version) in wire arrival order so pipelined Tclunk+Twalk fid reuse from plan9port clients (9p, 9pfuse) cannot race, support Tflush, and close open file handles and staged uploads when a client disconnects. Assign deterministic Qid paths per virtual node, keep rising Qid versions (>= 1, strictly increasing on every edit to that book even within the same second) on every file in a book directory while keeping version 0 on generated root files (/ctl, /log, /stats), resolve .. walks to the directory the fid walked from, reject wstat renames/chmod on synthetic nodes while permitting length-0 truncation on writable files, and answer search/<id>/results directly via Library.Search. Leave removing Query.Matches to its follow-up task.
@@ -441,6 +443,9 @@ Label: frontend
 Related: jp6m
 BlockedBy: 645u
 Note: 2026-12-24 21:20 The wire contract is the TestWire tests. Four are skipped for go9p defects and must be unskipped here: .. from a book, refused wstats, flush of an in-flight request, and disconnect cleanup. A staged upload has no abort in pkg/library, only Ingest, so disconnect cleanup must either ingest (a complete but unclunked upload would then be added) or gain a way to discard. The tests upload half a book, so they accept both.
+Note: 2026-12-24 21:27 Chunk 1: internal/ninep is the server loop, with its own tests; nothing serves through it yet. ADR-0044 drafted, proposed. Waiting on the user for two choices before the tree: (1) listings from in-memory book snapshots kept current by hooks, since Search for every book takes 46 ms at 3000 books and names depend on the whole listing; (2) a Discard on the upload handle in pkg/library.
+Note: 2026-12-24 21:39 The tree now runs on internal/ninep. Listings come from in-memory book snapshots, search from Library.Search. The Linux kernel mount is untested.
+Closed: Thu, 24 Dec 2026 21:39:03 +1100
 
 Created: Thu, 24 Dec 2026 19:20:37 +1100
 Id: dek9
@@ -509,3 +514,14 @@ Priority: P2
 Description: Once the 9P search/ view answers queries directly through Library.Search instead of filtering an in-memory book registry, remove the in-memory Query.Matches evaluator, the Go-side filter predicates, and the SQL-vs-Go search parity test suite, leaving SQL as the single query execution engine. Update docs/adding-a-field.md so adding a query filter only requires the SQL clause and query syntax. Query.Matches was added after 1.0.0-beta5 and never released, so no changelog removal entry is needed.
 Label: library
 BlockedBy: t5nv
+Note: 2026-12-24 21:37 Nothing outside tests calls Query.Matches now. The search/ view uses Library.Search.
+
+Created: Thu, 24 Dec 2026 21:43:22 +1100
+Id: b54n
+Title: Title searches ignore case beyond ASCII
+Status: ToDo
+Type: Bug
+Priority: P3
+Description: A title: search ignores case only for ASCII letters, so title:émile misses "Émile Zola" in the 9P search/ view and in OPDS. Store each title case-folded in the index and match the folded term against it. The index schema version goes up, so the first startup after upgrading reindexes. Exact title matches in ctl stay case-sensitive. The skipped non-ASCII parity cases become plain search tests, whether or not Query.Matches is still there. The unreleased changelog entry saying search/ ignores case in ASCII letters only is wrong once this lands, so drop it if it has not shipped.
+Label: library
+Related: 8xsr

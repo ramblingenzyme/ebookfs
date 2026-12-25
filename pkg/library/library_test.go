@@ -946,6 +946,42 @@ func TestCreateIngestFailsOnAnUnwritableInbox(t *testing.T) {
 	}
 }
 
+func TestDiscardedUploadLeavesNothing(t *testing.T) {
+	dir := t.TempDir()
+	l := open(t, dir)
+
+	h, err := l.CreateIngest("dune.epub")
+	epubtest.Must(t, err)
+
+	_, err = h.WriteAt(epubtest.Bytes(epubtest.Simple("Dune", "Frank Herbert"), nil), 0)
+	epubtest.Must(t, err)
+
+	h.Discard()
+
+	if staged, _ := os.ReadDir(filepath.Join(dir, "tmp")); len(staged) != 0 {
+		t.Errorf("staged files after a discard: %v", staged)
+	}
+
+	if _, err := h.Ingest(); err == nil {
+		t.Error("ingested a discarded upload")
+	}
+
+	// A deferred Discard runs after Ingest too.
+	h, err = l.CreateIngest("dune.epub")
+	epubtest.Must(t, err)
+
+	_, err = h.WriteAt(epubtest.Bytes(epubtest.Simple("Dune", "Frank Herbert"), nil), 0)
+	epubtest.Must(t, err)
+
+	b, err := h.Ingest()
+	epubtest.Must(t, err)
+	h.Discard()
+
+	r, err := l.Content(b.ID())
+	epubtest.Must(t, err)
+	r.Close()
+}
+
 // A directory where meta.toml goes fails the ingest after the book file is in
 // place. The cleanup has to clear the pending write too, or the next open
 // rebuilds the index.

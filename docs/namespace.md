@@ -39,13 +39,13 @@ to the library, never to a file on the server's disk of the same name.
 ├── by-id/                       ← flat listing by id
 ├── recent/                      ← last 5 books by date_added, newest first
 ├── search/                      ← clone-style search handles
-│   ├── clone                    ← open to allocate a new handle
+│   ├── clone                    ← read to allocate a new handle
 │   └── <id>/                    ← per-handle directory
 │       ├── ctl                  ← write query, read last query, write "close"
 │       └── results/             ← matching books (live, not snapshot)
 ├── inbox/                       ← write here to ingest
 ├── ctl                          ← write commands, read last result
-├── log                          ← recent command history
+├── log                          ← recent commands, ingests and failed edits
 ├── help                         ← command reference
 └── stats                        ← read-only aggregate library statistics
 ```

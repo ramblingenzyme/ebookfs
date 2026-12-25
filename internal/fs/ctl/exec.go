@@ -21,17 +21,17 @@ type Library interface {
 	Delete(id int64) error
 }
 
-func (f *CtlFile) execute(cmd string) string {
+func (x *executor) execute(cmd string) string {
 	name, args, err := parseCommand(cmd)
 	if err != nil {
 		r := fmt.Sprintf("error: %v", err)
-		f.cmdLog.Append(cmd, r)
+		x.log.Append(cmd, r)
 
 		return r
 	}
 
-	r := f.dispatch(name, args)
-	f.cmdLog.Append(cmd, r)
+	r := x.dispatch(name, args)
+	x.log.Append(cmd, r)
 
 	return r
 }
@@ -42,7 +42,7 @@ type command struct {
 	name   string
 	params string
 	desc   string
-	run    func(*CtlFile, []string) string
+	run    func(*executor, []string) string
 }
 
 // The descriptions too long to escape into the table. They render as written.
@@ -80,7 +80,7 @@ func (c command) usage() string { return "usage: " + c.name + " " + c.params }
 
 func (c command) arity() int { return len(strings.Fields(c.params)) }
 
-func (f *CtlFile) dispatch(name string, args []string) string {
+func (x *executor) dispatch(name string, args []string) string {
 	for _, c := range commands {
 		if c.name != name {
 			continue
@@ -90,7 +90,7 @@ func (f *CtlFile) dispatch(name string, args []string) string {
 			return c.usage()
 		}
 
-		return c.run(f, args)
+		return c.run(x, args)
 	}
 
 	return fmt.Sprintf("error: unknown command %q", name)
@@ -98,10 +98,10 @@ func (f *CtlFile) dispatch(name string, args []string) string {
 
 // --- id-spec commands ---
 
-func addTag(f *CtlFile, args []string) string {
+func addTag(x *executor, args []string) string {
 	tag := args[0]
 
-	return f.editSpec(args[1], func(b *library.Book) *library.Edits {
+	return x.editSpec(args[1], func(b *library.Book) *library.Edits {
 		if slices.Contains(b.Tags(), tag) {
 			return nil // already has tag
 		}
@@ -112,10 +112,10 @@ func addTag(f *CtlFile, args []string) string {
 	})
 }
 
-func removeTag(f *CtlFile, args []string) string {
+func removeTag(x *executor, args []string) string {
 	tag := args[0]
 
-	return f.editSpec(args[1], func(b *library.Book) *library.Edits {
+	return x.editSpec(args[1], func(b *library.Book) *library.Edits {
 		if !slices.Contains(b.Tags(), tag) {
 			return nil // doesn't have tag
 		}
@@ -128,10 +128,10 @@ func removeTag(f *CtlFile, args []string) string {
 	})
 }
 
-func setStatus(f *CtlFile, args []string) string {
+func setStatus(x *executor, args []string) string {
 	status := args[0]
 
-	return f.editSpec(args[1], func(b *library.Book) *library.Edits {
+	return x.editSpec(args[1], func(b *library.Book) *library.Edits {
 		if b.Status() == status {
 			return nil
 		}
@@ -140,13 +140,13 @@ func setStatus(f *CtlFile, args []string) string {
 	})
 }
 
-func setRating(f *CtlFile, args []string) string {
+func setRating(x *executor, args []string) string {
 	rating, err := strconv.ParseFloat(args[0], 64)
 	if err != nil {
 		return fmt.Sprintf("error: invalid rating %q", args[0])
 	}
 
-	return f.editSpec(args[1], func(b *library.Book) *library.Edits {
+	return x.editSpec(args[1], func(b *library.Book) *library.Edits {
 		if b.Rating() == rating {
 			return nil
 		}
@@ -157,13 +157,13 @@ func setRating(f *CtlFile, args []string) string {
 
 // --- single-book commands ---
 
-func deleteBook(f *CtlFile, args []string) string {
+func deleteBook(x *executor, args []string) string {
 	id64, err := strconv.ParseInt(args[0], 10, 64)
 	if err != nil {
 		return fmt.Sprintf("error: invalid id %q", args[0])
 	}
 
-	if err := f.lib.Delete(id64); err != nil {
+	if err := x.lib.Delete(id64); err != nil {
 		return "error: " + bookError(id64, err)
 	}
 
@@ -174,10 +174,10 @@ func deleteBook(f *CtlFile, args []string) string {
 
 // renameTag replaces the tag old with new on every book that carries old.
 // If new already exists on a book, the two merge by dropping old.
-func renameTag(f *CtlFile, args []string) string {
+func renameTag(x *executor, args []string) string {
 	old, newName := args[0], args[1]
 
-	return f.editSelection("renamed", library.Query{Tags: []string{old}}, func(b *library.Book) *library.Edits {
+	return x.editSelection("renamed", library.Query{Tags: []string{old}}, func(b *library.Book) *library.Edits {
 		if old == newName || !slices.Contains(b.Tags(), old) {
 			return nil
 		}
@@ -197,7 +197,7 @@ func renameTag(f *CtlFile, args []string) string {
 	})
 }
 
-func renameAuthor(f *CtlFile, args []string) string {
+func renameAuthor(x *executor, args []string) string {
 	old := args[0]
 
 	newAuthor := textfmt.ParseAuthor(args[1])
@@ -205,7 +205,7 @@ func renameAuthor(f *CtlFile, args []string) string {
 		return "error: new author name must not be empty"
 	}
 
-	return f.editSelection("renamed", library.Query{Authors: []string{old}}, func(b *library.Book) *library.Edits {
+	return x.editSelection("renamed", library.Query{Authors: []string{old}}, func(b *library.Book) *library.Edits {
 		matched := false
 		updated := slices.Clone(b.Authors())
 
@@ -230,10 +230,10 @@ func renameAuthor(f *CtlFile, args []string) string {
 	})
 }
 
-func renameSeries(f *CtlFile, args []string) string {
+func renameSeries(x *executor, args []string) string {
 	old, newName := args[0], args[1]
 
-	return f.editSelection("renamed", library.Query{Series: []string{old}}, func(b *library.Book) *library.Edits {
+	return x.editSelection("renamed", library.Query{Series: []string{old}}, func(b *library.Book) *library.Edits {
 		if b.SeriesName() != old {
 			return nil
 		}
@@ -257,13 +257,13 @@ func idsOnly(q library.Query) bool {
 
 // editSpec is editSelection for a command that names its books with an id-spec
 // rather than building the query itself.
-func (f *CtlFile) editSpec(spec string, editFn func(*library.Book) *library.Edits) string {
+func (x *executor) editSpec(spec string, editFn func(*library.Book) *library.Edits) string {
 	query, err := parseSelection(spec)
 	if err != nil {
 		return fmt.Sprintf("error: %v", err)
 	}
 
-	return f.editSelection("edited", query, editFn)
+	return x.editSelection("edited", query, editFn)
 }
 
 // editSelection applies editFn to each book the selection addresses, reporting
@@ -275,13 +275,13 @@ func (f *CtlFile) editSpec(spec string, editFn func(*library.Book) *library.Edit
 // matching in between is edited anyway, and one that starts matching is
 // missed. editFn re-checks only what its own edit depends on, such as a
 // rename's old value.
-func (f *CtlFile) editSelection(op string, query library.Query, editFn func(*library.Book) *library.Edits) string {
+func (x *executor) editSelection(op string, query library.Query, editFn func(*library.Book) *library.Edits) string {
 	// A bare id list is walked as given, so a typo surfaces as "not found".
 	// Once the query also filters, an absent id was filtered out rather than
 	// missing, so the results are walked instead.
 	visit := query.IDs
 	if !idsOnly(query) {
-		books, err := f.lib.Search(query)
+		books, err := x.lib.Search(query)
 		if err != nil {
 			return fmt.Sprintf("error: query failed: %v", err)
 		}
@@ -298,7 +298,7 @@ func (f *CtlFile) editSelection(op string, query library.Query, editFn func(*lib
 	)
 
 	for _, id := range sliceutil.FirstOf(visit, func(id int64) int64 { return id }) {
-		_, changed, err := f.lib.Update(id, editFn)
+		_, changed, err := x.lib.Update(id, editFn)
 		switch {
 		case err != nil:
 			errs = append(errs, bookError(id, err))

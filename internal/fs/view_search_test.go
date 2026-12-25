@@ -1,15 +1,15 @@
 package fs
 
 import (
-	"maps"
 	"slices"
+	"strings"
 	"testing"
 	"testing/synctest"
 	"time"
 
-	"github.com/ramblingenzyme/go9p/fs"
+	"9fans.net/go/plan9"
 
-	"github.com/ramblingenzyme/ebookfs/internal/fs/registry"
+	"github.com/ramblingenzyme/ebookfs/internal/testing/epubtest"
 	"github.com/ramblingenzyme/ebookfs/pkg/library"
 )
 
@@ -39,7 +39,7 @@ func TestSearchHandleExpiry(t *testing.T) {
 			a := d.allocateHandle()
 
 			time.Sleep(50 * time.Second)
-			a.executeSearch(library.Query{}, "")
+			a.setQuery(library.Query{}, "")
 			time.Sleep(50 * time.Second)
 
 			b := d.allocateHandle()
@@ -72,7 +72,7 @@ func TestSearchHandleExpiry(t *testing.T) {
 			d.allocateHandle()
 
 			time.Sleep(time.Second)
-			a.executeSearch(library.Query{}, "")
+			a.setQuery(library.Query{}, "")
 
 			time.Sleep(time.Second)
 
@@ -95,115 +95,54 @@ func TestSearchHandleExpiry(t *testing.T) {
 }
 
 func newSearch(t *testing.T, ttl time.Duration, maxHandles int) *searchDir {
-	f, _ := fs.NewFS("glenda", "glenda", 0o555, fs.IgnorePermissions())
-	d := newSearchDir(f, registry.NewBookRegistry(f, noLibrary{}), ttl, maxHandles)
+	d := newSearchDir(nil, nil, ttl, maxHandles)
 	t.Cleanup(d.Close)
 
 	return d
 }
 
-func wantHandles(t *testing.T, d *searchDir, want ...*searchHandleDir) {
+func wantHandles(t *testing.T, d *searchDir, want ...*searchHandle) {
 	t.Helper()
 
-	d.mu.Lock()
-	got := slices.Sorted(maps.Keys(d.handles))
-	d.mu.Unlock()
+	nodes, _ := d.List()
 
-	var ids []int64
-	for _, h := range want {
-		ids = append(ids, h.id)
+	var got []*searchHandle
+
+	for _, n := range nodes {
+		if h, ok := n.(*searchHandle); ok {
+			got = append(got, h)
+		}
 	}
 
-	if !slices.Equal(got, ids) {
-		t.Errorf("live handles %v, want %v", got, ids)
+	slices.SortFunc(got, func(a, b *searchHandle) int { return strings.Compare(a.Name(), b.Name()) })
+
+	if !slices.Equal(got, want) {
+		t.Errorf("live handles %v, want %v", got, want)
 	}
 }
 
-type noLibrary struct{}
-
-func (noLibrary) Content(int64) (library.Reader, error)            { return nil, nil }
-func (noLibrary) Edit(int64, library.Edits) (*library.Book, error) { return nil, nil }
-
-func TestCloneFileLifecycle(t *testing.T) {
+// An open that is never read is how 9pfuse answers access(2).
+func TestCloneAllocatesOnFirstRead(t *testing.T) {
 	d := newSearch(t, 0, 0)
+	clone := newCloneFile(d)
 
-	// Find the clone file.
-	var clone *cloneFile
+	_, err := clone.Stat()
+	epubtest.Must(t, err)
 
-	d.mu.Lock()
-	for _, child := range d.StaticDir.Children() {
-		if cf, ok := child.(*cloneFile); ok {
-			clone = cf
-			break
+	unread, err := clone.Open(plan9.OREAD)
+	epubtest.Must(t, err)
+	epubtest.Must(t, unread.Close())
+	wantHandles(t, d)
+
+	for _, want := range []string{"1\n", "2\n"} {
+		h, err := clone.Open(plan9.OREAD)
+		epubtest.Must(t, err)
+
+		for range 2 {
+			p := make([]byte, 10)
+			if n, _ := h.ReadAt(p, 0); string(p[:n]) != want {
+				t.Errorf("read %q, want %q", p[:n], want)
+			}
 		}
-	}
-	d.mu.Unlock()
-
-	if clone == nil {
-		t.Fatal("no cloneFile in search dir")
-	}
-
-	// Open allocates a slot.
-	err := clone.Open(1, 0)
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	// First read allocates a handle.
-	data, err := clone.Read(1, 0, 100)
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	if len(data) == 0 {
-		t.Error("empty read")
-	}
-
-	// Second read returns same content.
-	data2, _ := clone.Read(1, 0, 100)
-	if string(data) != string(data2) {
-		t.Error("handle changed between reads")
-	}
-
-	// Close forgets the fid.
-	err = clone.Close(1)
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	// Read after close errors.
-	_, err = clone.Read(1, 0, 100)
-	if err == nil {
-		t.Error("read after close should fail")
-	}
-}
-
-func TestCloneFileMultipleFids(t *testing.T) {
-	d := newSearch(t, 0, 0)
-
-	var clone *cloneFile
-
-	d.mu.Lock()
-	for _, child := range d.StaticDir.Children() {
-		if cf, ok := child.(*cloneFile); ok {
-			clone = cf
-			break
-		}
-	}
-	d.mu.Unlock()
-
-	if err := clone.Open(1, 0); err != nil {
-		t.Fatal(err)
-	}
-
-	if err := clone.Open(2, 0); err != nil {
-		t.Fatal(err)
-	}
-
-	d1, _ := clone.Read(1, 0, 100)
-	d2, _ := clone.Read(2, 0, 100)
-
-	if string(d1) == string(d2) {
-		t.Error("different fids should get different handles")
 	}
 }
