@@ -108,12 +108,20 @@ func NewCommand(path string, text func() string, run func(line string) error) *C
 }
 
 func (c *Command) Open(uint8) (ninep.Handle, error) {
-	return &Edit{Content: []byte(c.text()), Max: maxCommand, Commit: func(data []byte) error {
+	return &commandHandle{Edit{Content: []byte(c.text()), Max: maxCommand, Commit: func(data []byte) error {
 		line := strings.TrimSpace(string(data))
 		if line == "" {
 			return nil
 		}
 
 		return c.run(line)
-	}}, nil
+	}}}, nil
+}
+
+type commandHandle struct{ Edit }
+
+// WriteAt joins writes in the order they arrive. A mount turns >> into an
+// offset at the length it last saw, which may be that of the previous command.
+func (h *commandHandle) WriteAt(p []byte, _ int64) (int, error) {
+	return h.Edit.WriteAt(p, int64(len(h.data)))
 }

@@ -102,6 +102,29 @@ func TestCommand(t *testing.T) {
 	}
 }
 
+// The first write lands where a mount's >> puts it, at the length of an earlier
+// command.
+func TestCommandIgnoresOffsets(t *testing.T) {
+	var ran string
+
+	c := vfile.NewCommand("/ctl", func() string { return "" }, func(line string) error {
+		ran = line
+		return nil
+	})
+
+	h, err := c.Open(plan9.OWRITE)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	_, _ = h.WriteAt([]byte("add-tag "), 14)
+	_, _ = h.WriteAt([]byte("sf 1\n"), 22)
+
+	if err := h.Close(); err != nil || ran != "add-tag sf 1" {
+		t.Errorf("ran %q: %v", ran, err)
+	}
+}
+
 type closeSpy struct {
 	*bytes.Reader
 	closed int
